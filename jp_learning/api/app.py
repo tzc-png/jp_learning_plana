@@ -1,0 +1,604 @@
+"""FastAPI 后端：内容查询 + 语音朗读（Web 与后续 Telegram bot 共用）。"""
+from __future__ import annotations
+
+import json
+import random
+import re
+import sqlite3
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from .. import tts
+from ..config import load_config
+from ..db import connect
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+WEB_DIR = ROOT / "web"
+
+app = FastAPI(title="日语学习", version="0.1.0")
+
+LOGIN_HTML = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>日语学习 · 访问验证</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#fbf4fb;font-family:system-ui,sans-serif;color:#3a2d4d}
+.box{background:#fff;border:1px solid #eadff2;border-radius:18px;padding:28px 32px;box-shadow:0 10px 28px rgba(140,90,170,.12);text-align:center}
+h1{font-size:18px;margin:0 0 6px}
+p{color:#8a7f9e;font-size:13px;margin:0 0 16px}
+input{font-size:16px;padding:9px 12px;border:1px solid #eadff2;border-radius:10px;outline:none;text-align:center;letter-spacing:2px}
+button{margin-left:8px;font-size:14px;padding:9px 18px;border:0;border-radius:10px;background:linear-gradient(135deg,#ff6f9f,#8b7cf6);color:#fff;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="box">
+<h1>普拉娜の日语小课堂</h1>
+<p>请输入访问密码</p>
+<form method="get">
+<input name="key" type="password" placeholder="密码" autofocus>
+<button type="submit">进入</button>
+</form>
+</div>
+</body>
+</html>"""
+
+
+@app.middleware("http")
+async def access_control(request: Request, call_next):
+    host = request.client.host if request.client else ""
+    local = host in ("127.0.0.1", "::1", "localhost")
+    access_key = load_config().get_env("ACCESS_KEY", "")
+
+    # 本机访问直接放行（跳过验证）
+    if local or not access_key:
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache, no-store"
+        return response
+
+    param = request.query_params.get("key", "")
+    cookie = request.cookies.get("access_key", "")
+
+    # 通过 URL 传 key：验证后种 cookie 并去掉 URL 里的 key
+    if param and param == access_key:
+        response = RedirectResponse("/", status_code=302)
+        response.set_cookie("access_key", access_key, max_age=365 * 24 * 3600, httponly=True)
+        response.headers["Cache-Control"] = "no-cache, no-store"
+        return response
+
+    # 通过 cookie 验证
+    if cookie and cookie == access_key:
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-cache, no-store"
+        return response
+
+    # 未通过：登录页
+    return HTMLResponse(LOGIN_HTML, status_code=401)
+
+
+def _db() -> sqlite3.Connection:
+    return connect()
+
+
+def _rows(con, sql: str, args: tuple = ()) -> list[dict]:
+    return [dict(r) for r in con.execute(sql, args)]
+
+
+def _json_field(row: dict, key: str):
+    try:
+        return json.loads(row.get(key) or "null")
+    except Exception:
+        return None
+
+
+@app.get("/")
+def index():
+    return FileResponse(WEB_DIR / "index.html")
+
+
+@app.get("/api/stats")
+def stats():
+    con = _db()
+    try:
+        out = {}
+        for t in ("kana", "vocab", "kanji", "grammar", "dict_entry", "phrase"):
+            out[t] = con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+        out["by_level"] = {
+            lv: {
+                "vocab": con.execute("SELECT COUNT(*) FROM vocab WHERE level=?", (lv,)).fetchone()[0],
+                "grammar": con.execute("SELECT COUNT(*) FROM grammar WHERE level=?", (lv,)).fetchone()[0],
+            }
+            for lv in ("N5", "N4", "N3", "N2", "N1")
+        }
+        return out
+    finally:
+        con.close()
+
+
+@app.get("/api/kana")
+def kana():
+    con = _db()
+    try:
+        return _rows(con, "SELECT * FROM kana ORDER BY id")
+    finally:
+        con.close()
+
+
+@app.get("/api/vocab")
+def vocab(level: str = "N5", q: str = "", limit: int = 200, offset: int = 0):
+    con = _db()
+    try:
+        where, args = ["level = ?"], [level]
+        if q:
+            like = f"%{q}%"
+            where.append("(word LIKE ? OR reading LIKE ? OR meanings_zh LIKE ? OR meanings_en LIKE ?)")
+            args += [like, like, like, like]
+        wsql = " AND ".join(where)
+        total = con.execute(f"SELECT COUNT(*) FROM vocab WHERE {wsql}", tuple(args)).fetchone()[0]
+        rows = _rows(
+            con,
+            f"SELECT * FROM vocab WHERE {wsql} ORDER BY length(word), word LIMIT ? OFFSET ?",
+            tuple(args + [limit, offset]),
+        )
+        for r in rows:
+            r["pos"] = _json_field(r, "pos") or []
+            r["meanings_en"] = _json_field(r, "meanings_en") or []
+            r["examples"] = _json_field(r, "examples") or []
+        return {"total": total, "items": rows}
+    finally:
+        con.close()
+
+
+@app.get("/api/vocab/{vid}")
+def vocab_detail(vid: int):
+    con = _db()
+    try:
+        rows = _rows(con, "SELECT * FROM vocab WHERE id=?", (vid,))
+        if not rows:
+            raise HTTPException(404)
+        r = rows[0]
+        for k in ("pos", "meanings_en", "examples"):
+            r[k] = _json_field(r, k) or []
+        return r
+    finally:
+        con.close()
+
+
+@app.get("/api/grammar")
+def grammar(level: str = "N5", q: str = "", limit: int = 300, offset: int = 0):
+    con = _db()
+    try:
+        where, args = ["level = ?"], [level]
+        if q:
+            like = f"%{q}%"
+            where.append("(pattern LIKE ? OR meaning_zh LIKE ? OR explanation_zh LIKE ?)")
+            args += [like, like, like]
+        wsql = " AND ".join(where)
+        total = con.execute(f"SELECT COUNT(*) FROM grammar WHERE {wsql}", tuple(args)).fetchone()[0]
+        rows = _rows(
+            con,
+            f"SELECT * FROM grammar WHERE {wsql} ORDER BY gid LIMIT ? OFFSET ?",
+            tuple(args + [limit, offset]),
+        )
+        for r in rows:
+            r["examples"] = _json_field(r, "examples") or []
+            r["tags"] = _json_field(r, "tags") or []
+        return {"total": total, "items": rows}
+    finally:
+        con.close()
+
+
+@app.get("/api/grammar/{gid}")
+def grammar_detail(gid: str):
+    con = _db()
+    try:
+        rows = _rows(con, "SELECT * FROM grammar WHERE gid=?", (gid,))
+        if not rows:
+            raise HTTPException(404)
+        r = rows[0]
+        for k in ("examples", "tags"):
+            r[k] = _json_field(r, k) or []
+        return r
+    finally:
+        con.close()
+
+
+@app.get("/api/dict")
+def dict_search(q: str = Query(..., min_length=1), limit: int = 20):
+    q = q.strip()
+    con = _db()
+    try:
+        rows = _rows(
+            con,
+            """SELECT source, headword, reading, pitch, content_text FROM dict_entry
+               WHERE headword = ?
+               ORDER BY CASE source WHEN 'moji' THEN 0 WHEN 'shindai' THEN 1 ELSE 2 END
+               LIMIT ?""",
+            (q, limit),
+        )
+        if not rows:
+            rows = _rows(
+                con,
+                """SELECT source, headword, reading, pitch, content_text FROM dict_entry
+                   WHERE headword LIKE ? OR reading LIKE ?
+                   ORDER BY CASE source WHEN 'moji' THEN 0 WHEN 'shindai' THEN 1 ELSE 2 END,
+                            length(headword)
+                   LIMIT ?""",
+                (q + "%", q + "%", limit),
+            )
+        if not rows:
+            try:
+                rows = _rows(
+                    con,
+                    """SELECT d.source, d.headword, d.reading, d.pitch, d.content_text
+                       FROM dict_fts f JOIN dict_entry d ON d.id = f.rowid
+                       WHERE dict_fts MATCH ? LIMIT ?""",
+                    (q, limit),
+                )
+            except sqlite3.OperationalError:
+                rows = []
+        return {"q": q, "items": rows}
+    finally:
+        con.close()
+
+
+@app.get("/api/phrases")
+def phrases(q: str = "", limit: int = 200):
+    con = _db()
+    try:
+        if q:
+            like = f"%{q}%"
+            return _rows(con, "SELECT * FROM phrase WHERE ja LIKE ? OR zh LIKE ? ORDER BY id LIMIT ?", (like, like, limit))
+        return _rows(con, "SELECT * FROM phrase ORDER BY id LIMIT ?", (limit,))
+    finally:
+        con.close()
+
+
+@app.get("/api/notes")
+def notes():
+    con = _db()
+    try:
+        rows = _rows(con, "SELECT id, title, source, length(content) AS length FROM doc_note ORDER BY id")
+        return rows
+    finally:
+        con.close()
+
+
+@app.get("/api/notes/{nid}")
+def note_detail(nid: int):
+    con = _db()
+    try:
+        rows = _rows(con, "SELECT * FROM doc_note WHERE id=?", (nid,))
+        if not rows:
+            raise HTTPException(404)
+        return rows[0]
+    finally:
+        con.close()
+
+
+@app.get("/api/voices")
+def voices():
+    return tts.list_voices()
+
+
+# ── 音频缓存管理（只清理本程序生成的 TTS 缓存） ─────────────────────────────
+
+def _cache_dir() -> Path:
+    cfg = load_config()
+    return cfg.path(cfg.paths.audio_cache) / "tts"
+
+
+@app.get("/api/cache")
+def cache_stats():
+    d = _cache_dir()
+    files = [p for p in d.rglob("*") if p.is_file()] if d.exists() else []
+    total = sum(p.stat().st_size for p in files)
+    by_voice = {}
+    if d.exists():
+        for sub in d.iterdir():
+            if sub.is_dir():
+                fs = [p for p in sub.iterdir() if p.is_file()]
+                if fs:
+                    by_voice[sub.name] = {"files": len(fs), "bytes": sum(p.stat().st_size for p in fs)}
+    return {"dir": str(d), "files": len(files), "bytes": total, "by_voice": by_voice}
+
+
+@app.post("/api/cache/clear")
+def cache_clear():
+    d = _cache_dir().resolve()
+    removed, freed = 0, 0
+    if d.exists() and d.is_dir():
+        for p in list(d.rglob("*")):
+            if p.is_file() and p.suffix in (".wav", ".tmp"):
+                try:
+                    freed += p.stat().st_size
+                    p.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+    return {"removed": removed, "freed": freed}
+
+
+# ── 小游戏 / 小剧场 ─────────────────────────────────────────────────────────
+
+PARTICLES = ["は", "が", "を", "に", "で", "と", "も", "へ", "の"]
+
+
+# ── 角色 ↔ 音色映射（名字与音色对应） ───────────────────────────────────────
+CHARACTERS = {
+    "alona": {"voice": "alona_jp", "name_zh": "阿罗娜", "name_ja": "アロナ"},
+    "plana": {"voice": "plana", "name_zh": "普拉娜", "name_ja": "プラナ"},
+    "ibuki": {"voice": "ibuki", "name_zh": "伊吹", "name_ja": "イブキ"},
+    "alice": {"voice": "alice", "name_zh": "爱丽丝", "name_ja": "アリス"},
+    "yuzu": {"voice": "yuzu", "name_zh": "柚子", "name_ja": "ユズ"},
+    "seiya": {"voice": "seiya", "name_zh": "圣娅", "name_ja": "セイア"},
+}
+
+
+@app.get("/api/characters")
+def characters():
+    return CHARACTERS
+
+
+@app.get("/api/lessons")
+def lessons(level: str = ""):
+    con = _db()
+    try:
+        if level:
+            return _rows(
+                con,
+                "SELECT id, slug, title, subtitle, topic, level, order_no, source FROM lesson "
+                "WHERE level=? ORDER BY order_no, id",
+                (level,),
+            )
+        return _rows(
+            con,
+            "SELECT id, slug, title, subtitle, topic, level, order_no, source FROM lesson ORDER BY order_no, id",
+        )
+    finally:
+        con.close()
+
+
+@app.get("/api/lessons/{slug}")
+def lesson_detail(slug: str):
+    con = _db()
+    try:
+        rows = _rows(con, "SELECT * FROM lesson WHERE slug=?", (slug,))
+        if not rows:
+            raise HTTPException(404)
+        r = rows[0]
+        content = json.loads(r["content"] or "{}")
+        for ln in content.get("lines", []):
+            key = ln.get("speaker") if ln.get("speaker") in CHARACTERS else "plana"
+            info = CHARACTERS[key]
+            ln["speaker_key"] = key
+            ln["voice"] = info["voice"]
+            ln["name_zh"] = info["name_zh"]
+            ln["name_ja"] = info["name_ja"]
+        r["content"] = content
+        return r
+    finally:
+        con.close()
+
+
+def _vocab_pool(con, level: str) -> list[dict]:
+    return _rows(
+        con,
+        "SELECT id, word, reading, romaji, pitch, pos_zh, meanings_zh, examples FROM vocab "
+        "WHERE level=? AND length(meanings_zh)>0 AND reading IS NOT NULL AND reading!=''",
+        (level,),
+    )
+
+
+def _similar_meaning(a: str, b: str) -> bool:
+    a, b = (a or "").strip("；; "), (b or "").strip("；; ")
+    if not a or not b:
+        return False
+    return a == b or a in b or b in a
+
+
+def _has_kanji(s: str) -> bool:
+    return bool(re.search(r"[一-鿿]", s or ""))
+
+
+@app.get("/api/quiz")
+def quiz(level: str = "N5", count: int = 8):
+    """选择题：词→义 / 义→词 / 词→读音（仅含汉字词）混合。"""
+    con = _db()
+    try:
+        pool = _vocab_pool(con, level)
+    finally:
+        con.close()
+    if len(pool) < 8:
+        raise HTTPException(400, "词库不足")
+    rng = random.Random()
+    rng.shuffle(pool)
+    pool = [r for r in pool if r["word"] and r["reading"]]
+    questions = []
+    used_words = set()
+    for r in pool:
+        if len(questions) >= count:
+            break
+        if r["word"] in used_words:
+            continue
+        can_reading = _has_kanji(r["word"]) and r["word"] != r["reading"]
+        modes = ["w2m", "m2w"] + (["w2r"] if can_reading else [])
+        rng.shuffle(modes)
+        for mode in modes:
+            if mode == "w2m":
+                opts = [r["meanings_zh"]]
+                for o in pool:
+                    if len(opts) >= 4:
+                        break
+                    if not _similar_meaning(o["meanings_zh"], r["meanings_zh"]) and \
+                            not any(_similar_meaning(o["meanings_zh"], x) for x in opts):
+                        opts.append(o["meanings_zh"])
+                if len(opts) < 4:
+                    continue
+                # 假名词不重复显示读音
+                if r["word"] == r["reading"]:
+                    q = f"「{r['word']}」的意思是？"
+                else:
+                    q = f"「{r['word']}」（{r['reading']}）的意思是？"
+                audio = r["word"]
+            elif mode == "m2w":
+                opts = [r["word"]]
+                for o in pool:
+                    if len(opts) >= 4:
+                        break
+                    if o["word"] != r["word"] and o["word"] not in opts and \
+                            not _similar_meaning(o["meanings_zh"], r["meanings_zh"]):
+                        opts.append(o["word"])
+                if len(opts) < 4:
+                    continue
+                q = f"「{r['meanings_zh']}」对应的日语是？"
+                audio = ""
+            else:  # w2r：词→读音（只考含汉字的词；同音词不影响）
+                opts = [r["reading"]]
+                for o in pool:
+                    if len(opts) >= 4:
+                        break
+                    rd = o["reading"]
+                    if rd != r["reading"] and rd not in opts:
+                        opts.append(rd)
+                if len(opts) < 4:
+                    continue
+                q = f"「{r['word']}」的读音是？"
+                audio = ""  # 不能播发音，否则直接泄露答案
+            answer = opts[0]
+            rest = opts[1:]
+            rng.shuffle(rest)
+            choices = [answer] + rest
+            rng.shuffle(choices)
+            questions.append({
+                "q": q, "choices": choices, "answer": choices.index(answer),
+                "audio": audio, "word": r["word"], "reading": r["reading"],
+                "meaning_zh": r["meanings_zh"], "pos_zh": r.get("pos_zh") or "",
+                "mode": mode,
+            })
+            used_words.add(r["word"])
+            break
+    return {"level": level, "items": questions}
+
+
+@app.get("/api/flashcards")
+def flashcards(level: str = "N5", count: int = 20):
+    """随机闪卡。"""
+    con = _db()
+    try:
+        rows = _rows(
+            con,
+            "SELECT id, word, reading, romaji, pitch, pos_zh, meanings_zh, examples FROM vocab "
+            "WHERE level=? AND length(meanings_zh)>0 ORDER BY RANDOM() LIMIT ?",
+            (level, count),
+        )
+    finally:
+        con.close()
+    for r in rows:
+        r["examples"] = _json_field(r, "examples") or []
+    return {"level": level, "items": rows}
+
+
+@app.get("/api/dictation")
+def dictation(level: str = "N5", count: int = 8):
+    """听写：给出读音音频文本与检查用的读音/罗马音。"""
+    con = _db()
+    try:
+        rows = _rows(
+            con,
+            "SELECT word, reading, romaji, meanings_zh FROM vocab "
+            "WHERE level=? AND length(meanings_zh)>0 AND length(reading) BETWEEN 3 AND 8 "
+            "AND reading GLOB '*[ぁ-ん]*' GROUP BY reading ORDER BY RANDOM() LIMIT ?",
+            (level, count),
+        )
+    finally:
+        con.close()
+    return {"level": level, "items": rows}
+
+
+@app.get("/api/particles")
+def particles(level: str = "N5", count: int = 8):
+    """助词填空：从例句里挖掉一个助词。"""
+    con = _db()
+    try:
+        rows = _rows(
+            con,
+            "SELECT word, examples FROM vocab WHERE level = ? AND examples IS NOT NULL",
+            (level,),
+        )
+    finally:
+        con.close()
+    rng = random.Random()
+    rng.shuffle(rows)
+    pat = re.compile(r"([一-鿿぀-ヿー])(は|が|を|に|で|と|も|へ|の)(?=[一-鿿぀-ヿー])")
+    items = []
+    seen = set()
+    for r in rows:
+        if len(items) >= count:
+            break
+        try:
+            exs = json.loads(r["examples"] or "[]")
+        except Exception:
+            continue
+        for ex in exs:
+            ja = (ex.get("ja") or "").strip()
+            zh = (ex.get("zh") or "").strip()
+            if not (4 <= len(ja) <= 18):
+                continue
+            if ja in seen:
+                continue
+            matches = [
+                m for m in pat.finditer(ja)
+                # 跳过相邻助词（では・には・のは・のに・でも 等），避免挖空歧义
+                if not (m.start(2) > 0 and ja[m.start(2) - 1] in PARTICLES)
+                and not (m.end(2) < len(ja) and ja[m.end(2)] in PARTICLES)
+                # 跳过 この/その/あの/どの 这类指示词里的「の」
+                and not (m.group(2) == "の" and m.start(2) > 0 and ja[m.start(2) - 1] in "こそあど")
+            ]
+            if not matches:
+                continue
+            # 优先选语义不易两可的助词（を・に・で・と・へ・の・も），没有再选 は/が
+            core = [m for m in matches if m.group(2) not in "はが"]
+            m = rng.choice(core or matches)
+            particle = m.group(2)
+            blanked = ja[: m.start(2)] + "（　）" + ja[m.end(2):]
+            wrong = rng.sample([p for p in PARTICLES if p != particle], 3)
+            choices = [particle] + wrong
+            rng.shuffle(choices)
+            items.append({
+                "sentence": blanked, "answer": particle, "choices": choices,
+                "zh": zh, "full": ja, "word": r["word"],
+            })
+            seen.add(ja)
+            break
+    return {"items": items}
+
+
+@app.get("/api/audio")
+def audio(text: str, voice: str = ""):
+    if not text.strip():
+        raise HTTPException(400, "empty text")
+    if len(text) > 300:
+        raise HTTPException(400, "text too long")
+    try:
+        path = tts.synthesize_cached(text, voice)
+    except Exception as e:
+        raise HTTPException(503, f"语音合成失败：{e}")
+    return FileResponse(path, media_type="audio/wav")
+
+
+app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
+
+
+def main() -> None:
+    import uvicorn
+
+    cfg = load_config()
+    uvicorn.run(app, host=cfg.app.host, port=cfg.app.port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()

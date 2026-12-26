@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# jp_learning —— 日语学习项目服务管理
+# 用法：
+#   jp_learning on         启动全部（TTS 语音 + Web）
+#   jp_learning off        停止全部
+#   jp_learning status     查看状态
+#   jp_learning restart    重启全部
+#   jp_learning tts   on|off|status
+#   jp_learning web   on|off|status
+set -u
+
+ROOT="/home/tzc/jp_learning"
+cd "$ROOT" || { echo "找不到 $ROOT" >&2; exit 1; }
+
+PY_VENV="$ROOT/.venv/bin/python"
+PY_TTS="/home/tzc/miniconda3/envs/plana/bin/python"
+TTSPID="$ROOT/data/tts_server.pid"
+WEBPID="$ROOT/data/web.pid"
+SOCK="$ROOT/data/tts.sock"
+PORT=8765
+
+alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+read_pid() { [ -f "$1" ] && head -1 "$1" 2>/dev/null; }
+
+# 通过进程命令行特征兜底找 pid（pid 文件缺失时用）
+find_by_pattern() { pgrep -f "$1" 2>/dev/null | head -1; }
+
+tts_running() { alive "$(read_pid "$TTSPID")" && [ -S "$SOCK" ] || alive "$(find_by_pattern 'GPT_Sovits/tts_server.py')"; }
+web_running() { alive "$(read_pid "$WEBPID")" || alive "$(find_by_pattern 'jp_learning.api.app')"; }
+tts_pid() { read_pid "$TTSPID" || find_by_pattern 'GPT_Sovits/tts_server.py'; }
+web_pid() { read_pid "$WEBPID" || find_by_pattern 'jp_learning.api.app'; }
+
+tts_status() {
+  if tts_running; then echo "TTS   运行中  (pid $(tts_pid))"
+  else echo "TTS   已停止"; fi
+}
+web_status() {
+  if web_running; then echo "Web   运行中  (pid $(web_pid), http://127.0.0.1:$PORT)"
+  else echo "Web   已停止"; fi
+}
+
+stop_proc() {  # $1=pid文件 $2=进程特征
+  local pid; pid=$(read_pid "$1")
+  [ -z "$pid" ] && pid=$(find_by_pattern "$2")
+  if alive "$pid"; then
+    kill "$pid" 2>/dev/null
+    for _ in $(seq 1 15); do alive "$pid" || break; sleep 0.3; done
+    alive "$pid" && kill -9 "$pid" 2>/dev/null
+  fi
+  rm -f "$1"
+}
+
+tts_start() {
+  if tts_running; then echo "TTS 已在运行"; return 0; fi
+  bash "$ROOT/scripts/start_tts.sh"
+}
+tts_stop() {
+  stop_proc "$TTSPID" "GPT_Sovits/tts_server.py"
+  rm -f "$SOCK"
+  echo "TTS 已停止"
+}
+
+open_browser() {
+  # 有图形界面时，自动在默认浏览器打开 Web 首页
+  if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
+    ( sleep 0.6; xdg-open "http://127.0.0.1:$PORT" >/dev/null 2>&1 ) &
+    echo "已在默认浏览器打开"
+  fi
+}
+
+web_start() {
+  if web_running; then echo "Web 已在运行"; return 0; fi
+  nohup "$PY_VENV" -m jp_learning.api.app > "$ROOT/data/web.log" 2>&1 &
+  echo $! > "$WEBPID"
+  sleep 1.2
+  if web_running; then
+    echo "Web 已启动  (http://127.0.0.1:$PORT)"
+    open_browser
+  else
+    echo "Web 启动失败，见 data/web.log" >&2; return 1
+  fi
+}
+web_stop() {
+  stop_proc "$WEBPID" "jp_learning.api.app"
+  echo "Web 已停止"
+}
+
+cmd="${1:-status}"; sub="${2:-}"
+
+case "$cmd" in
+  on)      tts_start; web_start;;
+  off)     tts_stop; web_stop;;
+  restart) tts_stop; web_stop; sleep 0.5; tts_start; web_start;;
+  status)  tts_status; web_status;;
+  tts)     case "$sub" in on) tts_start;; off) tts_stop;; status) tts_status;; *) echo "用法: jp_learning tts on|off|status"; exit 1;; esac;;
+  web)     case "$sub" in on) web_start;; off) web_stop;; status) web_status;; *) echo "用法: jp_learning web on|off|status"; exit 1;; esac;;
+  *)       echo "用法: jp_learning on|off|status|restart [tts|web on|off|status]" >&2; exit 1;;
+esac

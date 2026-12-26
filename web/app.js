@@ -1,0 +1,1142 @@
+/* 普拉娜の日语小课堂 —— 前端逻辑（原生 JS，无构建链） */
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => Array.from(el.querySelectorAll(sel));
+
+const VOICE_LABELS = {
+  alona_jp: "阿罗娜", ibuki: "伊吹", alice: "爱丽丝",
+  yuzu: "柚子", seiya: "圣娅", plana: "普拉娜",
+};
+const CHARACTERS = {
+  alona: { ext: "png" }, ibuki: { ext: "png" }, alice: { ext: "png" },
+  yuzu: { ext: "jpg" }, seiya: { ext: "png" }, plana: { ext: "png" },
+};
+const DEFAULT_VOICE = "plana";
+const MASCOT = (name) => `/static/assets/plana/${name}.png`;
+const avatarPath = (key, emotion = "neutral") =>
+  `/static/assets/${key}/${emotion}.${(CHARACTERS[key] && CHARACTERS[key].ext) || "png"}`;
+function lineEmotion(ja) {
+  const s = (ja || "").trim();
+  if (/[！!]/.test(s)) return "delighted";
+  if (/[？?]/.test(s)) return "puzzled";
+  return "neutral";
+}
+const ICON_SOUND = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.5 8.5a5 5 0 0 1 0 7"></path><path d="M18.5 5.5a9 9 0 0 1 0 13"></path></svg>';
+
+const state = {
+  voice: localStorage.getItem("jp_voice_v2") || "",
+  defaultLevel: localStorage.getItem("jp_default_level") || "N5",
+  autoPlay: localStorage.getItem("jp_auto_play") !== "0",
+  kanaScript: "hiragana",
+  vocabLevel: "N5", vocabPage: 0, vocabLimit: 40, vocabQ: "",
+  grammarLevel: "N5", grammarQ: "",
+  libLoaded: false,
+  lessonLevel: "ALL",
+  lessonSource: "self",
+};
+
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function furigana(s) {
+  return esc(s).replace(/\{([^|{}]+)\|([^|{}]+)\}/g, "<ruby>$1<rt>$2</rt></ruby>");
+}
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// ── 音频（全局单实例，服务端按 音色+文本 缓存） ──────────────────────────
+const audioEl = new Audio();
+let activeBtn = null;
+function speak(text, btn, voiceOverride) {
+  if (!text) return;
+  const voice = voiceOverride || state.voice || $("#voice-select").value || DEFAULT_VOICE;
+  if (activeBtn) activeBtn.classList.remove("playing");
+  if (btn) { btn.classList.add("playing"); activeBtn = btn; }
+  audioEl.src = `/api/audio?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}`;
+  audioEl.play().catch(() => {});
+}
+audioEl.addEventListener("ended", () => { if (activeBtn) activeBtn.classList.remove("playing"); activeBtn = null; });
+audioEl.addEventListener("error", () => {
+  if (activeBtn) activeBtn.classList.remove("playing");
+  activeBtn = null;
+  toast("语音合成失败，请确认 TTS 服务已启动");
+});
+function audioBtn(text, cls = "", voice = "") {
+  return `<button class="audio-btn ${cls}" title="朗读" data-speak="${esc(text)}"${voice ? ` data-voice="${esc(voice)}"` : ""}>${ICON_SOUND}</button>`;
+}
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-speak]");
+  if (btn) { e.stopPropagation(); speak(btn.dataset.speak, btn, btn.dataset.voice || ""); }
+});
+
+// ── 学习进度（localStorage） ──────────────────────────────────────────────
+const PKEY = "jp_progress_v2";
+const DEF_PROG = { xp: 0, streak: 0, lastDate: "", lessons: {}, dailyDate: "", dailyDone: false, mistakes: [], answered: 0, correct: 0 };
+let prog = loadProg();
+function loadProg() {
+  try { return { ...DEF_PROG, ...JSON.parse(localStorage.getItem(PKEY) || "{}") }; }
+  catch { return { ...DEF_PROG }; }
+}
+function saveProg() { localStorage.setItem(PKEY, JSON.stringify(prog)); renderChips(); }
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function yesterdayStr() {
+  const d = new Date(Date.now() - 86400000);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function touchStreak() {
+  const today = todayStr();
+  if (prog.lastDate === today) return;
+  prog.streak = prog.lastDate === yesterdayStr() ? (prog.streak || 0) + 1 : 1;
+  prog.lastDate = today;
+  saveProg();
+}
+function addXp(n) { prog.xp = (prog.xp || 0) + n; saveProg(); }
+function recordAnswer(ok, mistake) {
+  prog.answered = (prog.answered || 0) + 1;
+  if (ok) prog.correct = (prog.correct || 0) + 1;
+  else if (mistake) addMistake(mistake);
+  touchStreak();
+  saveProg();
+}
+function addMistake(m) {
+  if (!m || !m.key) return;
+  if (!prog.mistakes.some(x => x.key === m.key)) {
+    prog.mistakes.unshift(m);
+    prog.mistakes = prog.mistakes.slice(0, 60);
+  }
+}
+function renderChips() {
+  $("#chip-xp").textContent = `XP ${prog.xp || 0}`;
+  $("#chip-streak").textContent = `${prog.streak || 0} 天`;
+}
+
+// ── 音色 ──────────────────────────────────────────────────────────────────
+async function initVoices() {
+  let voices = {};
+  try { voices = await api("/api/voices"); } catch { voices = {}; }
+  const names = Object.keys(voices);
+  const html = names.map(n => `<option value="${esc(n)}">${esc(VOICE_LABELS[n] || n)}</option>`).join("");
+  const sel = $("#voice-select");
+  sel.innerHTML = html || '<option value="">（TTS 未启动）</option>';
+  const sel2 = $("#speak-voice");
+  sel2.innerHTML = html || '<option value="">（TTS 未启动）</option>';
+  if (names.length) {
+    const want = names.includes(state.voice) ? state.voice : (names.includes(DEFAULT_VOICE) ? DEFAULT_VOICE : names[0]);
+    state.voice = want; sel.value = want; sel2.value = want;
+  }
+  sel.addEventListener("change", () => {
+    state.voice = sel.value; localStorage.setItem("jp_voice_v2", state.voice);
+    sel2.value = state.voice;
+    toast(`已切换音色：${VOICE_LABELS[state.voice] || state.voice}`);
+  });
+  sel2.addEventListener("change", () => {
+    state.voice = sel2.value; localStorage.setItem("jp_voice_v2", state.voice); sel.value = state.voice;
+  });
+}
+
+// ── 标签切换 ──────────────────────────────────────────────────────────────
+const loaders = {
+  home: loadHome, lessons: loadLessons, flashcard: loadFlash, quiz: loadQuiz,
+  dictation: loadDictation, particles: loadParticles, kana: loadKana, library: loadLibrary, speak: loadSpeak,
+  settings: loadSettings,
+};
+function switchTab(name) {
+  $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  $$(".view").forEach(v => v.classList.toggle("active", v.id === `view-${name}`));
+  history.replaceState(null, "", `#${name}`);
+  if (loaders[name]) loaders[name]();
+}
+$("#tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (b) switchTab(b.dataset.tab);
+});
+document.addEventListener("click", (e) => {
+  const g = e.target.closest("[data-goto]");
+  if (g) switchTab(g.dataset.goto);
+});
+
+// ── 首页 ──────────────────────────────────────────────────────────────────
+const GREETINGS = [
+  "……先生，今天也要一起学日语吗？阿罗娜又来捣乱了，请多关照。",
+  "欢迎回来，先生。今天先从哪个小游戏开始？别告诉我是来摸鱼的。",
+  "先生的复习进度我都有记录。……嗯，比阿罗娜靠谱多了。",
+  "学习之前先深呼吸。好的，现在假装自己不是日语废柴。",
+  "每天三题，坚持下来就能去秋叶原假装很懂了。",
+];
+
+function renderMistakes() {
+  const panel = $("#mistake-panel");
+  const list = $("#mistake-list");
+  if (!prog.mistakes.length) { panel.classList.add("hidden"); return; }
+  panel.classList.remove("hidden");
+  list.innerHTML = prog.mistakes.map((m, i) => `
+    <div class="mistake-item">
+      <span class="w jp">${esc(m.title || "")}</span>
+      <span>${esc(m.detail || "")}</span>
+      <button class="rm" title="移除" data-rm="${i}">&times;</button>
+    </div>`).join("");
+  $$("#mistake-list .rm").forEach(b => b.addEventListener("click", () => {
+    prog.mistakes.splice(Number(b.dataset.rm), 1);
+    saveProg(); renderMistakes();
+  }));
+}
+$("#clear-mistakes").addEventListener("click", () => {
+  prog.mistakes = []; saveProg(); renderMistakes();
+});
+
+async function loadHome() {
+  const hour = new Date().getHours();
+  const prefix = hour < 6 ? "凌晨好，先生。熬夜学日语也不是不行……" : hour < 12 ? "早上好，先生。" : hour < 18 ? "下午好，先生。" : "晚上好，先生。";
+  $("#home-greeting").textContent = `${prefix}${GREETINGS[Math.floor(Math.random() * GREETINGS.length)]}`;
+  $("#home-mascot").src = MASCOT(["cheerful", "neutral", "expectant", "like"][Math.floor(Math.random() * 4)]);
+
+  let totalLessons = 8;
+  try { totalLessons = (await api("/api/lessons")).length || 8; } catch {}
+  const doneLessons = Object.keys(prog.lessons || {}).length;
+  const acc = prog.answered ? Math.round((prog.correct / prog.answered) * 100) : 0;
+  $("#home-stats").innerHTML = `
+    <div class="stat-card"><div class="num">${prog.xp || 0}</div><div class="lbl">XP 经验值</div></div>
+    <div class="stat-card"><div class="num">${prog.streak || 0} 天</div><div class="lbl">连续打卡</div></div>
+    <div class="stat-card"><div class="num">${doneLessons}/${totalLessons}</div><div class="lbl">通关小剧场</div></div>
+    <div class="stat-card"><div class="num">${prog.answered ? acc + "%" : "—"}</div><div class="lbl">答题正确率（${prog.answered || 0} 题）</div></div>`;
+
+  const dailyDone = prog.dailyDate === todayStr() && prog.dailyDone;
+  $("#btn-daily").textContent = dailyDone ? "今日挑战已完成 ✓" : "每日挑战（3 题）";
+
+  const modes = [
+    { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
+    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词闪卡", d: "看 + 听 + 翻面记词" },
+    { tab: "quiz", icon: "?", cls: "sky", t: "选择测验", d: "词义・读音 4 选 1" },
+    { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
+    { tab: "particles", icon: "助", cls: "green", t: "助词填空", d: "は・が・を・に…选哪个" },
+    { tab: "kana", icon: "あ", cls: "pink", t: "五十音图", d: "平假名 / 片假名对照" },
+    { tab: "library", icon: "典", cls: "purple", t: "资料库", d: "单词表・语法・词典・口语" },
+    { tab: "speak", icon: "声", cls: "sky", t: "朗读测试", d: "角色音色读日语" },
+    { icon: "汉", cls: "sun", t: "汉字大全", d: "N5–N1 汉字（装修中）", soon: true },
+    { icon: "镇", cls: "green", t: "神秘小镇", d: "敬请期待（装修中）", soon: true },
+  ];
+  $("#mode-grid").innerHTML = modes.map(m => `
+    <button class="mode-card ${m.soon ? "soon" : ""}" ${m.tab ? `data-goto="${m.tab}"` : "disabled"}>
+      ${m.badge ? `<span class="badge">${esc(m.badge)}</span>` : (m.soon ? `<span class="badge">装修中</span>` : "")}
+      <span class="mode-icon ${m.cls}">${esc(m.icon)}</span>
+      <span><span class="t">${esc(m.t)}</span><br><span class="d">${esc(m.d)}</span></span>
+    </button>`).join("");
+  renderMistakes();
+}
+
+$("#btn-daily").addEventListener("click", () => {
+  if (prog.dailyDate === todayStr() && prog.dailyDone) { toast("今日挑战已完成，明天再来"); switchTab("quiz"); return; }
+  startQuiz({ level: "N5", count: 3, daily: true });
+});
+$("#btn-lesson-continue").addEventListener("click", async () => {
+  try {
+    const list = await api("/api/lessons");
+    const next = list.find(l => !(prog.lessons || {})[l.slug]) || list[0];
+    if (next) openLesson(next.slug);
+  } catch { switchTab("lessons"); }
+});
+
+// ── 小剧场 ────────────────────────────────────────────────────────────────
+async function loadLessons() {
+  if (!$("#lesson-player").classList.contains("hidden")) return;
+  await renderLessonList();
+}
+async function renderLessonList() {
+  $("#lesson-list-wrap").classList.remove("hidden");
+  $("#lesson-player").classList.add("hidden");
+  const all = await api("/api/lessons");
+  let list;
+  if (state.lessonSource === "book") {
+    list = all.filter(l => String(l.source || "").startsWith("book")).sort((a, b) => (a.order_no || 0) - (b.order_no || 0));
+    $("#lesson-level").classList.add("hidden");
+    $("#lesson-desc").textContent = "书中剧场：改编自《超好笑！我是日语学习书》各章情景，全部为 N5 入门内容。";
+  } else {
+    const self = all.filter(l => !String(l.source || "").startsWith("book"));
+    list = state.lessonLevel === "ALL" ? self : self.filter(l => l.level === state.lessonLevel);
+    $("#lesson-level").classList.remove("hidden");
+    $("#lesson-desc").textContent = "自编剧场：原创小品，按 JLPT 等级分类。";
+  }
+  $("#lesson-count").textContent = `共 ${list.length} 课`;
+  if (!list.length) { $("#lesson-list").innerHTML = `<div class="empty">这个分类下暂时还没有课程</div>`; return; }
+  $("#lesson-list").innerHTML = list.map((l, i) => `
+    <button class="lesson-card" data-slug="${esc(l.slug)}">
+      ${prog.lessons && prog.lessons[l.slug] ? `<span class="done-badge">已通关</span>` : ""}
+      <div class="lesson-no">LESSON ${String(i + 1).padStart(2, "0")} <span class="pos-tag lv">${esc(l.level || "N5")}</span>${String(l.source || "").startsWith("book") ? ' <span class="pos-tag lv">书本情景改编</span>' : ""} · ${esc(l.topic || "")}</div>
+      <h3>${esc(l.title)}</h3>
+      <div class="ls">${esc(l.subtitle || "")}</div>
+    </button>`).join("");
+  $$("#lesson-list .lesson-card").forEach(c => c.addEventListener("click", () => openLesson(c.dataset.slug)));
+}
+$("#lesson-source").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.lessonSource = b.dataset.source;
+  $$("#lesson-source button").forEach(x => x.classList.toggle("active", x === b));
+  renderLessonList();
+});
+$("#lesson-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.lessonLevel = b.dataset.level;
+  $$("#lesson-level button").forEach(x => x.classList.toggle("active", x === b));
+  renderLessonList();
+});
+
+async function openLesson(slug) {
+  $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === "lessons"));
+  $$(".view").forEach(v => v.classList.toggle("active", v.id === "view-lessons"));
+  history.replaceState(null, "", "#lessons");
+  $("#lesson-list-wrap").classList.add("hidden");
+  const player = $("#lesson-player");
+  player.classList.remove("hidden");
+  player.innerHTML = `<div class="empty">正在加载小剧场……</div>`;
+
+  let lesson;
+  try { lesson = await api(`/api/lessons/${encodeURIComponent(slug)}`); }
+  catch (e) { player.innerHTML = `<div class="empty">加载失败：${esc(e.message)}</div>`; return; }
+  const c = lesson.content || {};
+  const linesHtml = (c.lines || []).map(ln => {
+    const key = ln.speaker_key || (ln.speaker === "alona" ? "alona" : "plana");
+    const isPlana = key === "plana";
+    const avatar = `<div class="d-avatar ${key}"><img src="${avatarPath(key, lineEmotion(ln.ja))}" alt=""></div>`;
+    const nameZh = ln.name_zh || (isPlana ? "普拉娜" : "阿罗娜");
+    const nameJa = ln.name_ja || (isPlana ? "プラナ" : "アロナ");
+    return `<div class="d-line ${isPlana ? "plana" : "alona"}">
+      ${avatar}
+      <div class="d-bubble">
+        <div class="d-speaker">${esc(nameZh)} <span class="d-speaker-ja">${esc(nameJa)}</span></div>
+        <div class="ja"><span>${esc(ln.ja || "")}</span>${audioBtn(ln.ja || "", "", ln.voice || "")}</div>
+        <div class="zh">${esc(ln.zh || "")}</div>
+      </div>
+    </div>`;
+  }).join("");
+
+  const vocabHtml = (c.vocab || []).map(v => `
+    <div class="lesson-vocab">
+      <div class="vh">
+        <span class="w jp">${esc(v.word)}</span>
+        <span class="r jp">${esc(v.reading || "")}</span>
+        <span style="margin-left:auto">${audioBtn(v.word || "")}</span>
+      </div>
+      <div class="m">${esc(v.meaning || v.meaning_zh || "")}</div>
+      ${v.mnemonic ? `<div class="mn">记忆法：${esc(v.mnemonic)}</div>` : ""}
+    </div>`).join("");
+
+  // 语法板块：兼容「书本=数组」与「自编=单对象」两种结构
+  const grammarList = Array.isArray(c.grammar)
+    ? c.grammar
+    : (c.grammar && Object.keys(c.grammar).length ? [c.grammar] : []);
+  const grammarHtml = grammarList.map(g => {
+    const title = g.title || (g.pattern ? g.pattern : "语法点");
+    const pattern = g.pattern || "";
+    const expl = g.explanation || [g.formation, g.tip].filter(Boolean).join("；") || "";
+    const examples = g.examples || [];
+    return `<div class="grammar-point">
+      <div class="gp-head">
+        <span class="gp-title">${esc(title)}</span>
+        ${pattern ? `<span class="gp-pattern jp">${esc(pattern)}</span>` : ""}
+      </div>
+      ${expl ? `<div class="gp-expl">${esc(expl)}</div>` : ""}
+      ${examples.length ? `<div class="gp-examples">${examples.map(e => `
+        <div class="example">
+          <div class="ex-main">
+            <div class="ex-ja jp">${esc(e.ja)}</div>
+            ${e.zh ? `<div class="ex-zh">${esc(e.zh)}</div>` : ""}
+          </div>
+          ${audioBtn(e.ja || "")}
+        </div>`).join("")}</div>` : ""}
+    </div>`;
+  }).join("");
+
+  const done = !!(prog.lessons || {})[slug];
+  player.innerHTML = `
+    <div class="lesson-head">
+      <button class="ghost small" id="lesson-back">← 返回目录</button>
+      <h2>${esc(lesson.title)}</h2>
+      <span class="pos-tag">${esc(lesson.level || "N5")}</span>
+    </div>
+    <p class="lesson-sub">${esc(lesson.subtitle || "")}</p>
+    ${c.scene ? `<div class="scene-box"><b>场景：</b>${esc(c.scene)}</div>` : ""}
+
+    ${c.key_sentence ? `<div class="key-sentence-box">
+      <b>核心句型</b>
+      <span class="ks-ja jp">${esc(c.key_sentence)}</span>
+      ${c.key_sentence_zh ? `<span class="ks-zh">${esc(c.key_sentence_zh)}</span>` : ""}
+      ${audioBtn(c.key_sentence || "")}
+    </div>` : ""}
+
+    <div class="dialogue">${linesHtml}</div>
+
+    <div class="lesson-section">
+      <h3>语法板块 <span class="tag">${grammarList.length} 个语法点</span></h3>
+      ${grammarHtml}
+    </div>
+
+    <div class="lesson-section">
+      <h3>本课词汇 <span class="tag">${(c.vocab || []).length} 词 · 点喇叭听读音</span></h3>
+      <div class="lesson-vocab-grid">${vocabHtml}</div>
+    </div>
+
+    <div class="lesson-section">
+      <h3>课后小测 <span class="tag">答完就通关</span></h3>
+      <div id="lesson-quiz"></div>
+    </div>
+
+    <div class="lesson-section" id="lesson-next-wrap" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <button class="ghost" id="lesson-back2">← 返回小剧场</button>
+      <button class="ghost" id="lesson-next-btn">下一课 →</button>
+    </div>`;
+
+  $("#lesson-back").addEventListener("click", renderLessonList);
+  $("#lesson-back2").addEventListener("click", renderLessonList);
+  $("#lesson-next-btn").addEventListener("click", async () => {
+    const list = await api("/api/lessons");
+    const idx = list.findIndex(l => l.slug === slug);
+    const next = list[(idx + 1) % list.length];
+    if (next) openLesson(next.slug);
+  });
+
+  renderLessonQuiz(c.quiz || [], slug, done);
+}
+
+function renderLessonQuiz(questions, slug, alreadyDone) {
+  const wrap = $("#lesson-quiz");
+  let idx = 0, correct = 0;
+  const all = questions.slice();
+  if (!all.length) { wrap.innerHTML = `<div class="hint">本课没有小测，直接算通关吧。</div>`; completeLesson(slug); return; }
+
+  function render() {
+    if (idx >= all.length) {
+      const ratio = correct / all.length;
+      const img = ratio >= 0.67 ? "delighted" : ratio >= 0.34 ? "cheerful" : "sheepish";
+      wrap.innerHTML = `<div class="result-card">
+        <img src="${MASCOT(img)}" alt="">
+        <h3>${ratio === 1 ? "全对！先生有点东西。" : ratio >= 0.67 ? "不错嘛，普拉娜认可你了。" : "……再来一遍会更好。"}</h3>
+        <p>答对 ${correct} / ${all.length} 题</p>
+        <p>小剧场通关 +15 XP</p>
+      </div>`;
+      return;
+    }
+    const q = all[idx];
+    wrap.innerHTML = `<div class="panel">
+      <div class="quiz-progress">第 ${idx + 1} / ${all.length} 题</div>
+      <p class="quiz-q">${esc(q.q)}</p>
+      <div class="choices-grid">${q.choices.map((ch, i) => `<button class="choice" data-i="${i}">${esc(ch)}</button>`).join("")}</div>
+      <div class="feedback hidden" id="lq-fb"></div>
+    </div>`;
+    $$("#lesson-quiz .choice").forEach(btn => btn.addEventListener("click", () => {
+      const chosen = Number(btn.dataset.i);
+      const ok = chosen === q.answer;
+      if (ok) correct++;
+      recordAnswer(ok, ok ? null : { key: "lesson:" + slug + ":" + q.q, title: q.choices[q.answer], detail: q.q });
+      $$("#lesson-quiz .choice").forEach((b, i) => {
+        b.disabled = true;
+        if (i === q.answer) b.classList.add("correct");
+        else if (i === chosen) b.classList.add("wrong");
+        else b.classList.add("dim");
+      });
+      const fb = $("#lq-fb");
+      fb.className = `feedback ${ok ? "right" : "wrong"}`;
+      fb.innerHTML = `<img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
+        <div class="fb-text"><b>${ok ? "正确！" : "答错了……"}</b> ${esc(q.explain || "")}</div>`;
+      const nextWrap = document.createElement("div");
+      nextWrap.className = "quiz-next";
+      nextWrap.innerHTML = `<button class="primary">${idx + 1 >= all.length ? "查看结果" : "下一题 →"}</button>`;
+      nextWrap.querySelector("button").addEventListener("click", () => { idx++; if (idx >= all.length) completeLesson(slug); render(); });
+      fb.parentElement.appendChild(nextWrap);
+    }));
+  }
+  render();
+}
+
+function completeLesson(slug) {
+  const wasDone = !!(prog.lessons || {})[slug];
+  prog.lessons = prog.lessons || {};
+  prog.lessons[slug] = true;
+  if (!wasDone) addXp(15);
+  touchStreak(); saveProg();
+}
+
+// ── 单词闪卡 ──────────────────────────────────────────────────────────────
+const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel };
+
+async function loadFlash(restart = false) {
+  if (!restart && flash.items.length) { return; }
+  $$("#flash-level button").forEach(x => x.classList.toggle("active", x.dataset.level === flash.level));
+  $("#flash-area").innerHTML = `<div class="empty">正在抽取卡片……</div>`;
+  const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
+  flash.items = data.items; flash.idx = 0; flash.know = 0; flash.forgot = 0; flash.flipped = false;
+  renderFlash();
+}
+$("#flash-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  flash.level = b.dataset.level;
+  $$("#flash-level button").forEach(x => x.classList.toggle("active", x === b));
+  loadFlash(true);
+});
+$("#flash-restart").addEventListener("click", () => loadFlash(true));
+
+function renderFlash() {
+  const area = $("#flash-area");
+  if (flash.idx >= flash.items.length) {
+    const acc = Math.round((flash.know / flash.items.length) * 100);
+    const img = acc >= 70 ? "delighted" : acc >= 40 ? "cheerful" : "sheepish";
+    area.innerHTML = `<div class="result-card">
+      <img src="${MASCOT(img)}" alt="">
+      <h3>${acc >= 70 ? "记性不错，先生！" : acc >= 40 ? "还行，勉强及格。" : "……卡片都替你感到难过。"}</h3>
+      <p>记住了 ${flash.know} / ${flash.items.length} 张（${acc}%）</p>
+      <div class="result-actions">
+        <button class="primary" id="flash-again">再来一组</button>
+        <button class="ghost" id="flash-to-quiz">去测验检验一下</button>
+      </div>
+    </div>`;
+    $("#flash-again").onclick = () => loadFlash(true);
+    $("#flash-to-quiz").onclick = () => switchTab("quiz");
+    $("#flash-progress-text").textContent = "";
+    return;
+  }
+  const v = flash.items[flash.idx];
+  const ex = (v.examples || [])[0];
+  $("#flash-progress-text").textContent = `${flash.idx + 1} / ${flash.items.length} · 记住 ${flash.know}`;
+  area.innerHTML = `<div class="flash-wrap">
+    <div class="flash-progressbar"><i style="width:${(flash.idx / flash.items.length) * 100}%"></i></div>
+    <div class="flashcard" id="flashcard">
+      <div class="flash-inner">
+        <div class="flash-face flash-front">
+          <div class="w jp">${esc(v.word)}</div>
+          <div class="r jp">${esc(v.reading || "")}</div>
+          <div style="margin-top:10px">${audioBtn(v.word || "", "big")}</div>
+          <div class="tip">点击卡片翻面</div>
+        </div>
+        <div class="flash-face flash-back">
+          <div class="m">${esc(v.meanings_zh || "")}</div>
+          <div class="meta">
+            ${v.pos_zh ? `<span class="pos-tag">${esc(v.pos_zh)}</span>` : ""}
+            ${v.pitch ? `<span class="pitch">音调 ${esc(v.pitch)}</span>` : ""}
+            <span class="reading jp">${esc(v.reading || "")}</span>
+          </div>
+          ${ex ? `<div class="ex">
+            <div class="ja">${furigana(ex.furigana || ex.ja || "")} ${audioBtn(ex.ja || "")}</div>
+            ${ex.zh ? `<div class="zh">${esc(ex.zh)}</div>` : ""}
+          </div>` : ""}
+        </div>
+      </div>
+    </div>
+    <div class="flash-actions">
+      <button class="btn-forgot" id="flash-forgot">忘了</button>
+      <button class="btn-know" id="flash-know">记住了</button>
+    </div>
+  </div>`;
+  const card = $("#flashcard");
+  card.addEventListener("click", () => { card.classList.toggle("flipped"); flash.flipped = true; });
+  $("#flash-forgot").addEventListener("click", () => {
+    flash.forgot++;
+    recordAnswer(false, { key: "vocab:" + v.word, title: v.word, detail: v.meanings_zh || "" });
+    flash.idx++; renderFlash();
+  });
+  $("#flash-know").addEventListener("click", () => {
+    flash.know++;
+    recordAnswer(true);
+    addXp(2);
+    flash.idx++; renderFlash();
+  });
+}
+
+// ── 选择测验 ──────────────────────────────────────────────────────────────
+const quizState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, daily: false, answered: false, starting: false };
+
+async function loadQuiz() {
+  if (quizState.items.length || quizState.starting) return;
+  await startQuiz({ level: quizState.level, count: 8, daily: false });
+}
+$("#quiz-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b || b.dataset.daily) return;
+  quizState.level = b.dataset.level;
+  $$("#quiz-level button:not([data-daily])").forEach(x => x.classList.toggle("active", x === b));
+  startQuiz({ level: quizState.level, count: 8, daily: false });
+});
+$("#quiz-restart").addEventListener("click", () => {
+  const count = quizState.daily ? 3 : 8;
+  startQuiz({ level: quizState.level, count, daily: quizState.daily });
+});
+
+async function startQuiz({ level, count, daily }) {
+  quizState.starting = true;
+  switchTab("quiz");
+  quizState.level = level; quizState.daily = daily;
+  quizState.items = []; quizState.idx = 0; quizState.correct = 0; quizState.answered = false;
+  $$("#quiz-level button:not([data-daily])").forEach(x => x.classList.toggle("active", !daily && x.dataset.level === level));
+  $("#quiz-area").innerHTML = `<div class="empty">正在出题……</div>`;
+  try {
+    const data = await api(`/api/quiz?level=${encodeURIComponent(level)}&count=${count}`);
+    quizState.items = data.items || [];
+    if (!quizState.items.length) throw new Error("题库生成失败");
+  } catch (e) {
+    quizState.starting = false;
+    $("#quiz-area").innerHTML = `<div class="empty">出题失败：${esc(e.message)}</div>`;
+    return;
+  }
+  quizState.starting = false;
+  renderQuizQuestion();
+}
+
+function renderQuizQuestion() {
+  const area = $("#quiz-area");
+  if (quizState.idx >= quizState.items.length) { renderQuizResult(); return; }
+  const q = quizState.items[quizState.idx];
+  quizState.answered = false;
+  $("#quiz-progress-text").textContent = `${quizState.daily ? "每日挑战 · " : ""}第 ${quizState.idx + 1} / ${quizState.items.length} 题 · 答对 ${quizState.correct}`;
+  area.innerHTML = `<div class="game-card">
+    <div class="flash-progressbar"><i style="width:${(quizState.idx / quizState.items.length) * 100}%"></i></div>
+    <div class="panel">
+      <div class="quiz-progress">问题 ${quizState.idx + 1} / ${quizState.items.length}</div>
+      <p class="quiz-q jp">${esc(q.q)} ${q.audio ? audioBtn(q.audio) : ""}</p>
+      <div class="choices-grid">${q.choices.map((c, i) => `<button class="choice ${/[ぁ-んァ-ヶ]/.test(c) ? "jp" : ""}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
+      <div class="feedback hidden" id="q-fb"></div>
+    </div>
+  </div>`;
+  $$("#quiz-area .choice").forEach(btn => btn.addEventListener("click", () => {
+    if (quizState.answered) return;
+    quizState.answered = true;
+    const chosen = Number(btn.dataset.i);
+    const ok = chosen === q.answer;
+    if (ok) quizState.correct++;
+    recordAnswer(ok, ok ? null : { key: "quiz:" + q.word, title: q.word, detail: q.meaning_zh || "" });
+    if (ok) addXp(5);
+    $$("#quiz-area .choice").forEach((b, i) => {
+      b.disabled = true;
+      if (i === q.answer) b.classList.add("correct");
+      else if (i === chosen) b.classList.add("wrong");
+      else b.classList.add("dim");
+    });
+    const fb = $("#q-fb");
+    fb.className = `feedback ${ok ? "right" : "wrong"}`;
+    const explain = ok
+      ? `答对啦！<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}`
+      : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}`;
+    fb.innerHTML = `<img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
+      <div class="fb-text">${ok ? "正确！" : "就差一点……"} ${explain}</div>`;
+    const nextWrap = document.createElement("div");
+    nextWrap.className = "quiz-next";
+    nextWrap.innerHTML = `<button class="primary">${quizState.idx + 1 >= quizState.items.length ? "查看结果" : "下一题 →"}</button>`;
+    nextWrap.querySelector("button").addEventListener("click", () => { quizState.idx++; renderQuizQuestion(); });
+    fb.parentElement.appendChild(nextWrap);
+  }));
+}
+
+function renderQuizResult() {
+  const total = quizState.items.length;
+  const correct = quizState.correct;
+  const ratio = total ? correct / total : 0;
+  const img = ratio >= 0.8 ? "delighted" : ratio >= 0.5 ? "cheerful" : "sheepish";
+  if (quizState.daily) {
+    prog.dailyDate = todayStr(); prog.dailyDone = true; saveProg();
+    addXp(10);
+  }
+  $("#quiz-progress-text").textContent = "";
+  $("#quiz-area").innerHTML = `<div class="result-card">
+    <img src="${MASCOT(img)}" alt="">
+    <h3>${ratio >= 0.8 ? "漂亮！先生今天状态在线。" : ratio >= 0.5 ? "还行，再接再厉。" : "……普拉娜建议回去翻翻闪卡。"}</h3>
+    <p>答对 ${correct} / ${total} 题${quizState.daily ? "（每日挑战完成）" : ""}</p>
+    <p>获得经验 +${correct * 5 + (quizState.daily ? 10 : 0)} XP</p>
+    <div class="result-actions">
+      <button class="primary" id="quiz-again">${quizState.daily ? "随机再来一轮" : "再来一轮"}</button>
+      <button class="ghost" id="quiz-home">回小课堂</button>
+    </div>
+  </div>`;
+  $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.daily ? 3 : 8, daily: quizState.daily });
+  $("#quiz-home").onclick = () => switchTab("home");
+}
+
+// ── 听写 ──────────────────────────────────────────────────────────────────
+const dictState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, answered: false };
+
+function kataToHira(s) {
+  return s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
+}
+function normDictation(s) {
+  return kataToHira(String(s || "").trim().toLowerCase().replace(/[\s・。、,.]/g, ""));
+}
+async function loadDictation(restart = false) {
+  if (!restart && dictState.items.length) return;
+  $$("#dict-level button").forEach(x => x.classList.toggle("active", x.dataset.level === dictState.level));
+  $("#dict-area").innerHTML = `<div class="empty">准备听写题目……</div>`;
+  const data = await api(`/api/dictation?level=${dictState.level}&count=8`);
+  dictState.items = data.items; dictState.idx = 0; dictState.correct = 0; dictState.answered = false;
+  renderDictation();
+}
+$("#dict-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  dictState.level = b.dataset.level;
+  $$("#dict-level button").forEach(x => x.classList.toggle("active", x === b));
+  loadDictation(true);
+});
+$("#dict-restart").addEventListener("click", () => loadDictation(true));
+
+function renderDictation() {
+  const area = $("#dict-area");
+  if (dictState.idx >= dictState.items.length) {
+    const ratio = dictState.items.length ? dictState.correct / dictState.items.length : 0;
+    const img = ratio >= 0.75 ? "delighted" : ratio >= 0.4 ? "cheerful" : "sheepish";
+    $("#dict-progress-text").textContent = "";
+    area.innerHTML = `<div class="result-card">
+      <img src="${MASCOT(img)}" alt="">
+      <h3>${ratio >= 0.75 ? "耳朵真灵，先生！" : ratio >= 0.4 ? "听懂了，但手有点跟不上。" : "……多听几遍角色配音吧。"}</h3>
+      <p>听对 ${dictState.correct} / ${dictState.items.length} 题</p>
+      <div class="result-actions">
+        <button class="primary" id="dict-again">换一组</button>
+        <button class="ghost" id="dict-home">回小课堂</button>
+      </div>
+    </div>`;
+    $("#dict-again").onclick = () => loadDictation(true);
+    $("#dict-home").onclick = () => switchTab("home");
+    return;
+  }
+  dictState.answered = false;
+  const it = dictState.items[dictState.idx];
+  $("#dict-progress-text").textContent = `第 ${dictState.idx + 1} / ${dictState.items.length} 题 · 听对 ${dictState.correct}`;
+  area.innerHTML = `<div class="dict-card">
+    <div class="flash-progressbar"><i style="width:${(dictState.idx / dictState.items.length) * 100}%"></i></div>
+    <div class="hint-zh">提示：${esc(it.meanings_zh || "")}</div>
+    <div class="dict-actions">
+      <button class="audio-btn big" id="dict-play" data-speak="${esc(it.reading)}">${ICON_SOUND}</button>
+      <button class="ghost small" id="dict-replay">再听一次</button>
+    </div>
+    <div class="dict-input-row">
+      <input id="dict-input" type="text" autocomplete="off" placeholder="听到的假名（或罗马音）">
+      <button class="primary" id="dict-submit">检查</button>
+      <button class="ghost" id="dict-skip">不会</button>
+    </div>
+    <div id="dict-feedback" class="dict-result"></div>
+  </div>`;
+  if (state.autoPlay) {
+    setTimeout(() => { const b = $("#dict-play"); if (b) speak(it.reading, b); }, 250);
+  }
+  const input = $("#dict-input");
+  input.focus();
+  const check = (skip) => {
+    if (dictState.answered) return;
+    dictState.answered = true;
+    const val = normDictation(input.value);
+    const reading = normDictation(it.reading);
+    const romaji = normDictation(it.romaji || "");
+    const ok = !skip && val && (val === reading || (romaji && val === romaji));
+    if (ok) dictState.correct++;
+    recordAnswer(ok, ok ? null : { key: "dict:" + it.word, title: it.word, detail: `${it.reading} · ${it.meanings_zh || ""}` });
+    if (ok) addXp(6);
+    input.disabled = true;
+    $("#dict-submit").disabled = true; $("#dict-skip").disabled = true;
+    const fb = $("#dict-feedback");
+    fb.className = `dict-result ${ok ? "ok" : "bad"}`;
+    fb.innerHTML = `<div class="feedback ${ok ? "right" : "wrong"}" style="justify-content:center"><img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt=""></div>
+      ${ok ? "正确！" : "答案是："} <span class="ans jp">${esc(it.word)}（${esc(it.reading)}）${it.romaji ? " · " + esc(it.romaji) : ""} · ${esc(it.meanings_zh || "")}</span>
+      <div style="margin-top:12px"><button class="primary" id="dict-next">${dictState.idx + 1 >= dictState.items.length ? "查看结果" : "下一题 →"}</button></div>`;
+    $("#dict-next").onclick = () => { dictState.idx++; renderDictation(); };
+  };
+  $("#dict-submit").addEventListener("click", () => check(false));
+  $("#dict-skip").addEventListener("click", () => check(true));
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") check(false); });
+}
+
+// ── 助词填空 ──────────────────────────────────────────────────────────────
+const partState = { items: [], idx: 0, correct: 0, answered: false, level: "N5" };
+async function loadParticles(restart = false) {
+  if (!restart && partState.items.length) return;
+  if (["N3", "N2", "N1"].includes(partState.level)) {
+    partState.items = [];
+    $("#particle-progress-text").textContent = "";
+    $("#particle-area").innerHTML = `<div class="empty">${esc(partState.level)} 助词练习施工中，敬请期待～<br><span style="font-size:12px">（高级例句语法复杂，助词常一题多解，暂未开放）</span></div>`;
+    return;
+  }
+  $("#particle-area").innerHTML = `<div class="empty">正在挖空助词……</div>`;
+  const data = await api(`/api/particles?level=${partState.level}&count=8`);
+  partState.items = data.items || []; partState.idx = 0; partState.correct = 0; partState.answered = false;
+  renderParticle();
+}
+$("#particle-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  partState.level = b.dataset.level;
+  $$("#particle-level button").forEach(x => x.classList.toggle("active", x === b));
+  partState.items = [];
+  loadParticles(true);
+});
+$("#particle-restart").addEventListener("click", () => loadParticles(true));
+
+function renderParticle() {
+  const area = $("#particle-area");
+  if (partState.idx >= partState.items.length) {
+    const ratio = partState.items.length ? partState.correct / partState.items.length : 0;
+    const img = ratio >= 0.75 ? "delighted" : ratio >= 0.4 ? "cheerful" : "sheepish";
+    $("#particle-progress-text").textContent = "";
+    area.innerHTML = `<div class="result-card">
+      <img src="${MASCOT(img)}" alt="">
+      <h3>${ratio >= 0.75 ? "助词大师，先生！" : ratio >= 0.4 ? "还行，助词有点内味了。" : "……助词就是这样阴险的东西。"}</h3>
+      <p>填对 ${partState.correct} / ${partState.items.length} 题</p>
+      <div class="result-actions"><button class="primary" id="part-again">换一组</button><button class="ghost" id="part-home">回小课堂</button></div>
+    </div>`;
+    $("#part-again").onclick = () => loadParticles(true);
+    $("#part-home").onclick = () => switchTab("home");
+    return;
+  }
+  partState.answered = false;
+  const it = partState.items[partState.idx];
+  $("#particle-progress-text").textContent = `第 ${partState.idx + 1} / ${partState.items.length} 题 · 答对 ${partState.correct}`;
+  area.innerHTML = `<div class="game-card">
+    <div class="panel">
+      <div class="quiz-progress">第 ${partState.idx + 1} / ${partState.items.length} 题 · 选出正确的助词</div>
+      <div class="particle-sentence jp">${esc(it.sentence)}</div>
+      <div class="particle-choices">${it.choices.map(c => `<button class="choice" data-p="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+      <div class="feedback hidden" id="part-fb"></div>
+    </div>
+  </div>`;
+  $$("#particle-area .choice").forEach(btn => btn.addEventListener("click", () => {
+    if (partState.answered) return;
+    partState.answered = true;
+    const chosen = btn.dataset.p;
+    const ok = chosen === it.answer;
+    if (ok) partState.correct++;
+    recordAnswer(ok, ok ? null : { key: "particle:" + it.full, title: it.answer, detail: `${it.full}（${it.zh || ""}）` });
+    if (ok) addXp(5);
+    $$("#particle-area .choice").forEach(b => {
+      b.disabled = true;
+      if (b.dataset.p === it.answer) b.classList.add("correct");
+      else if (b.dataset.p === chosen) b.classList.add("wrong");
+      else b.classList.add("dim");
+    });
+    const fb = $("#part-fb");
+    fb.className = `feedback ${ok ? "right" : "wrong"}`;
+    fb.innerHTML = `<img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
+      <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(it.answer)}</b>。`} 原句：<span class="jp">${esc(it.full)}</span> ${it.zh ? `<br>${esc(it.zh)}` : ""}</div>`;
+    const nextWrap = document.createElement("div");
+    nextWrap.className = "quiz-next";
+    nextWrap.innerHTML = `<button class="primary">${partState.idx + 1 >= partState.items.length ? "查看结果" : "下一题 →"}</button>`;
+    nextWrap.querySelector("button").addEventListener("click", () => { partState.idx++; renderParticle(); });
+    fb.parentElement.appendChild(nextWrap);
+  }));
+}
+
+// ── 五十音 ────────────────────────────────────────────────────────────────
+let kanaCache = null;
+async function loadKana() {
+  if (!kanaCache) kanaCache = await api("/api/kana");
+  const script = state.kanaScript;
+  const cats = [["basic", "清音"], ["dakuten", "浊音"], ["handakuten", "半浊音"], ["yoon", "拗音"]];
+  $("#kana-content").innerHTML = cats.map(([cat, label]) => {
+    const items = kanaCache.filter(k => k.category === cat);
+    if (!items.length) return "";
+    return `<div class="kana-section"><h3>${label}（${items.length}）</h3><div class="kana-grid">${
+      items.map(k => {
+        const ch = script === "katakana" ? k.katakana : k.hiragana;
+        return `<div class="kana-cell"><div class="k">${esc(ch)}</div><div class="r">${esc(k.romaji)}</div></div>`;
+      }).join("")
+    }</div></div>`;
+  }).join("");
+}
+$("#kana-script").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.kanaScript = b.dataset.script;
+  $$("#kana-script button").forEach(x => x.classList.toggle("active", x === b));
+  loadKana();
+});
+
+// ── 资料库（单词表 / 语法 / 词典 / 口语） ──────────────────────────────────
+const libLoaders = { vocab: loadVocab, grammar: loadGrammar, dict: () => {}, phrases: loadPhrases };
+let libBound = false;
+function loadLibrary() {
+  if (state.libLoaded) {
+    const active = $("#lib-tabs button.active");
+    if (active && libLoaders[active.dataset.lib]) libLoaders[active.dataset.lib]();
+    return;
+  }
+  state.libLoaded = true;
+  if (!libBound) {
+    libBound = true;
+    $("#lib-tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      const lib = b.dataset.lib;
+      $$("#lib-tabs button").forEach(x => x.classList.toggle("active", x === b));
+      $$(".lib-pane").forEach(p => p.classList.toggle("active", p.id === `lib-${lib}`));
+      if (libLoaders[lib]) libLoaders[lib]();
+    });
+  }
+  loadVocab();
+}
+
+function renderVocabCard(v) {
+  const exHtml = (v.examples || []).map(ex => `
+    <div class="example">
+      <div class="ex-main">
+        <div class="ex-ja jp">${furigana(ex.furigana || ex.ja || "")}</div>
+        ${ex.zh ? `<div class="ex-zh">${esc(ex.zh)}</div>` : ""}
+        ${ex.en ? `<div class="ex-en">${esc(ex.en)}</div>` : ""}
+      </div>
+      ${audioBtn(ex.ja || "")}
+    </div>`).join("");
+  return `<div class="card">
+    <div class="card-head">
+      <span class="word jp">${esc(v.word)}</span>
+      <span class="reading jp">${esc(v.reading || "")}</span>
+      ${v.pitch !== "" && v.pitch != null ? `<span class="pitch">音调 ${esc(v.pitch)}</span>` : ""}
+      ${v.pos_zh ? `<span class="pos-tag">${esc(v.pos_zh)}</span>` : ""}
+      ${audioBtn(v.word || "", "push")}
+    </div>
+    <div class="meaning">${esc(v.meanings_zh || "")}</div>
+    ${exHtml ? `<button class="expand-btn">例句（${(v.examples || []).length}）</button><div class="examples">${exHtml}</div>` : ""}
+  </div>`;
+}
+
+async function loadVocab() {
+  const params = new URLSearchParams({
+    level: state.vocabLevel, q: state.vocabQ,
+    limit: state.vocabLimit, offset: state.vocabPage * state.vocabLimit,
+  });
+  const data = await api(`/api/vocab?${params}`);
+  $("#vocab-count").textContent = `共 ${data.total} 个`;
+  if (!data.items.length) { $("#vocab-list").innerHTML = `<div class="empty">没有找到匹配的单词</div>`; $("#vocab-pager").innerHTML = ""; return; }
+  $("#vocab-list").innerHTML = data.items.map(renderVocabCard).join("");
+  $$("#vocab-list .expand-btn").forEach(btn => btn.addEventListener("click", () => {
+    const card = btn.closest(".card");
+    card.classList.toggle("open");
+    btn.textContent = card.classList.contains("open") ? "收起例句" : `例句（${card.querySelectorAll(".example").length}）`;
+  }));
+  const totalPages = Math.ceil(data.total / state.vocabLimit);
+  $("#vocab-pager").innerHTML = totalPages <= 1 ? "" : `
+    <button id="vocab-prev" ${state.vocabPage <= 0 ? "disabled" : ""}>上一页</button>
+    <span class="hint">${state.vocabPage + 1} / ${totalPages}</span>
+    <button id="vocab-next" ${state.vocabPage >= totalPages - 1 ? "disabled" : ""}>下一页</button>`;
+  const prev = $("#vocab-prev"), next = $("#vocab-next");
+  if (prev) prev.onclick = () => { state.vocabPage--; loadVocab(); };
+  if (next) next.onclick = () => { state.vocabPage++; loadVocab(); };
+}
+$("#vocab-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.vocabLevel = b.dataset.level; state.vocabPage = 0;
+  $$("#vocab-level button").forEach(x => x.classList.toggle("active", x === b));
+  loadVocab();
+});
+let vocabTimer = null;
+$("#vocab-search").addEventListener("input", (e) => {
+  clearTimeout(vocabTimer);
+  vocabTimer = setTimeout(() => { state.vocabQ = e.target.value.trim(); state.vocabPage = 0; loadVocab(); }, 250);
+});
+
+async function loadGrammar() {
+  const params = new URLSearchParams({ level: state.grammarLevel, q: state.grammarQ, limit: 300 });
+  const data = await api(`/api/grammar?${params}`);
+  $("#grammar-count").textContent = `共 ${data.total} 条`;
+  if (!data.items.length) { $("#grammar-list").innerHTML = `<div class="empty">没有找到匹配的语法点</div>`; return; }
+  $("#grammar-list").innerHTML = data.items.map(g => {
+    const exHtml = (g.examples || []).map(ex => `
+      <div class="example">
+        <div class="ex-main">
+          <div class="ex-ja jp">${furigana(ex.furigana || ex.ja || "")}</div>
+          ${ex.zh ? `<div class="ex-zh">${esc(ex.zh)}</div>` : ""}
+          ${ex.en ? `<div class="ex-en">${esc(ex.en)}</div>` : ""}
+        </div>
+        ${audioBtn(ex.ja || "")}
+      </div>`).join("");
+    return `<div class="card">
+      <div class="card-head">
+        <span class="grammar-pattern jp">${esc(g.pattern)}</span>
+        ${g.romaji ? `<span class="reading">${esc(g.romaji)}</span>` : ""}
+        <span class="pos-tag">${esc(g.level)}</span>
+        ${audioBtn((g.examples || []).map(x => x.ja || "").join(" "), "push")}
+      </div>
+      <div class="grammar-meaning">${esc(g.meaning_zh || g.meaning_en || "")}</div>
+      ${g.formation ? `<div class="grammar-formation">接续：${esc(g.formation)}</div>` : ""}
+      ${g.explanation_zh ? `<div class="grammar-expl">${esc(g.explanation_zh)}</div>` : ""}
+      ${exHtml ? `<div class="examples" style="display:block">${exHtml}</div>` : ""}
+    </div>`;
+  }).join("");
+}
+$("#grammar-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  state.grammarLevel = b.dataset.level;
+  $$("#grammar-level button").forEach(x => x.classList.toggle("active", x === b));
+  loadGrammar();
+});
+let grammarTimer = null;
+$("#grammar-search").addEventListener("input", (e) => {
+  clearTimeout(grammarTimer);
+  grammarTimer = setTimeout(() => { state.grammarQ = e.target.value.trim(); loadGrammar(); }, 250);
+});
+
+const SOURCE_LABELS = { moji: "MOJi辞書", shindai: "新時代日漢辭典", rihankan: "日汉双解词典" };
+async function doDictSearch() {
+  const q = $("#dict-search").value.trim();
+  if (!q) { $("#dict-result").innerHTML = ""; return; }
+  try {
+    const data = await api(`/api/dict?q=${encodeURIComponent(q)}&limit=20`);
+    if (!data.items.length) { $("#dict-result").innerHTML = `<div class="empty">未找到「${esc(q)}」</div>`; return; }
+    $("#dict-result").innerHTML = `<div class="card">` + data.items.map(d => `
+      <div class="dict-entry">
+        <div class="card-head">
+          <span class="word jp">${esc(d.headword)}</span>
+          ${d.reading && d.reading !== d.headword ? `<span class="reading jp">${esc(d.reading)}</span>` : ""}
+          ${d.pitch ? `<span class="pitch">音调 ${esc(d.pitch)}</span>` : ""}
+          <span class="dict-source ${esc(d.source)}">${esc(SOURCE_LABELS[d.source] || d.source)}</span>
+          ${audioBtn(d.headword, "push")}
+        </div>
+        <div class="dict-text">${esc(d.content_text)}</div>
+      </div>`).join("") + `</div>`;
+  } catch (e) {
+    $("#dict-result").innerHTML = `<div class="empty">查询失败：${esc(e.message)}</div>`;
+  }
+}
+let dictTimer = null;
+$("#dict-search").addEventListener("input", () => {
+  clearTimeout(dictTimer);
+  dictTimer = setTimeout(doDictSearch, 300);
+});
+
+async function loadPhrases() {
+  const q = $("#phrase-search").value.trim();
+  const data = await api(`/api/phrases?q=${encodeURIComponent(q)}`);
+  if (!data.length) { $("#phrase-list").innerHTML = `<div class="empty">没有找到</div>`; return; }
+  $("#phrase-list").innerHTML = data.map(p => `
+    <div class="card">
+      <div class="card-head">
+        <span class="word jp">${esc(p.ja)}</span>
+        ${audioBtn(p.ja, "push")}
+      </div>
+      <div class="meaning">${esc(p.zh || "")}</div>
+    </div>`).join("");
+}
+let phraseTimer = null;
+$("#phrase-search").addEventListener("input", () => {
+  clearTimeout(phraseTimer);
+  phraseTimer = setTimeout(loadPhrases, 250);
+});
+
+// ── 朗读 & 缓存 ────────────────────────────────────────────────────────────
+function fmtBytes(n) {
+  if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${n} B`;
+}
+async function loadSpeak() { await refreshCacheInfo(); }
+async function refreshCacheInfo() {
+  const el = $("#cache-info");
+  try {
+    const c = await api("/api/cache");
+    el.textContent = `共 ${c.files} 个文件，占用 ${fmtBytes(c.bytes)}（目录：data/audio/tts）`;
+  } catch (e) {
+    el.textContent = `读取失败：${e.message}`;
+  }
+}
+$("#cache-clear").addEventListener("click", async () => {
+  if (!confirm("只清理本程序生成的日语朗读音频缓存，确定吗？")) return;
+  try {
+    const r = await api("/api/cache/clear", { method: "POST" });
+    toast(`已清理 ${r.removed} 个文件，释放 ${fmtBytes(r.freed)}`);
+    refreshCacheInfo();
+  } catch (e) {
+    toast(`清理失败：${e.message}`);
+  }
+});
+
+// ── 设置页 ─────────────────────────────────────────────────────────────────
+let settingsBound = false;
+async function loadSettings() {
+  if (!settingsBound) {
+    settingsBound = true;
+    $("#settings-voice").addEventListener("change", () => {
+      state.voice = $("#settings-voice").value;
+      localStorage.setItem("jp_voice_v2", state.voice);
+      $("#voice-select").value = state.voice;
+      $("#speak-voice").value = state.voice;
+      toast(`默认音色已设为 ${VOICE_LABELS[state.voice] || state.voice}`);
+    });
+    $("#settings-level").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      state.defaultLevel = b.dataset.level;
+      localStorage.setItem("jp_default_level", state.defaultLevel);
+      $$("#settings-level button").forEach(x => x.classList.toggle("active", x === b));
+      flash.level = state.defaultLevel; flash.items = []; flash.idx = 0; flash.know = 0; flash.forgot = 0;
+      quizState.level = state.defaultLevel; quizState.items = [];
+      dictState.level = state.defaultLevel; dictState.items = [];
+      toast(`默认等级已设为 ${state.defaultLevel}`);
+    });
+    $("#progress-reset").addEventListener("click", () => {
+      if (!confirm("确定重置所有学习进度（XP、打卡、通关、错题本）吗？此操作不可撤销。")) return;
+      localStorage.removeItem(PKEY);
+      prog = loadProg();
+      saveProg();
+      renderMistakes();
+      toast("学习进度已重置");
+    });
+    $("#settings-autoplay").addEventListener("change", () => {
+      state.autoPlay = $("#settings-autoplay").checked;
+      localStorage.setItem("jp_auto_play", state.autoPlay ? "1" : "0");
+      toast(state.autoPlay ? "已开启自动朗读" : "已关闭自动朗读");
+    });
+  }
+  let names = [];
+  try { names = Object.keys(await api("/api/voices")); } catch {}
+  $("#settings-voice").innerHTML = names.map(n => `<option value="${esc(n)}">${esc(VOICE_LABELS[n] || n)}</option>`).join("")
+    || '<option value="">（TTS 未启动）</option>';
+  $("#settings-voice").value = state.voice || DEFAULT_VOICE;
+  $$("#settings-level button").forEach(b => b.classList.toggle("active", b.dataset.level === state.defaultLevel));
+  $("#settings-autoplay").checked = state.autoPlay;
+  await refreshCacheInfo();
+}
+
+$("#speak-btn").addEventListener("click", async () => {
+  const text = $("#speak-text").value.trim();
+  if (!text) return;
+  const voice = $("#speak-voice").value;
+  const status = $("#speak-status");
+  const btn = $("#speak-btn");
+  btn.disabled = true;
+  status.textContent = "合成中…（首次加载该音色需要几秒，之后有缓存）";
+  try {
+    const r = await fetch(`/api/audio?text=${encodeURIComponent(text)}&voice=${encodeURIComponent(voice)}`);
+    if (!r.ok) throw new Error(await r.text());
+    const blob = await r.blob();
+    const a = $("#speak-audio");
+    a.src = URL.createObjectURL(blob);
+    await a.play().catch(() => {});
+    status.textContent = "完成";
+  } catch (e) {
+    status.textContent = `失败：${e.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+// ── 启动 ──────────────────────────────────────────────────────────────────
+(async function init() {
+  renderChips();
+  await initVoices();
+  const hash = location.hash.replace("#", "");
+  if (hash && loaders[hash]) switchTab(hash); else loadHome();
+})();

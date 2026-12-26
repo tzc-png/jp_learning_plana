@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>普拉娜の日语小课堂</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img class="brand-avatar" src="/static/assets/plana/cheerful.png" alt="Plana">
+    <div>
+      <h1>普拉娜の日语小课堂</h1>
+      <p class="sub">阿罗娜 &amp; 普拉娜陪你零基础闯 N5/N4</p>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="home" class="active">小课堂</button>
+    <button data-tab="lessons">小剧场</button>
+    <button data-tab="flashcard">闪卡</button>
+    <button data-tab="quiz">测验</button>
+    <button data-tab="dictation">听写</button>
+    <button data-tab="particles">助词</button>
+    <button data-tab="kana">五十音</button>
+    <button data-tab="library">资料库</button>
+    <button data-tab="speak">朗读</button>
+    <button data-tab="settings">设置</button>
+  </nav>
+  <div class="top-right">
+    <div class="chips">
+      <span class="chip xp" id="chip-xp" title="经验值">XP 0</span>
+      <span class="chip streak" id="chip-streak" title="连续打卡">0 天</span>
+    </div>
+    <label class="voice-pick">
+      <span>音色</span>
+      <select id="voice-select"></select>
+    </label>
+  </div>
+</header>
+
+<main>
+  <!-- 小课堂首页 -->
+  <section id="view-home" class="view active">
+    <div class="hero-card">
+      <div class="hero-mascot">
+        <img id="home-mascot" src="/static/assets/plana/cheerful.png" alt="Plana">
+      </div>
+      <div class="hero-bubble">
+        <div class="bubble-name">普拉娜 <span class="bubble-role">吐槽役助教</span></div>
+        <p id="home-greeting">……先生，今天也要一起学日语吗？阿罗娜又来捣乱了，请多关照。</p>
+        <div class="hero-actions">
+          <button id="btn-daily" class="primary">每日挑战（3 题）</button>
+          <button id="btn-lesson-continue" class="ghost">继续小剧场</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="stat-row" id="home-stats"></div>
+
+    <h2 class="section-title">学习模式</h2>
+    <div class="mode-grid" id="mode-grid"></div>
+
+    <div id="mistake-panel" class="panel hidden">
+      <div class="panel-head">
+        <h3>错题本</h3>
+        <button id="clear-mistakes" class="ghost small">清空</button>
+      </div>
+      <div id="mistake-list" class="mistake-list"></div>
+    </div>
+  </section>
+
+  <!-- 小剧场 -->
+  <section id="view-lessons" class="view">
+    <div id="lesson-list-wrap">
+      <div class="view-head">
+        <h2>小剧场</h2>
+        <p class="hint" id="lesson-desc">自编剧场：阿罗娜 + 普拉娜原创小品，按 JLPT 等级分类；书中剧场：改编自《超好笑！我是日语学习书》各章情景。</p>
+      </div>
+      <div class="toolbar">
+        <div class="seg" id="lesson-source">
+          <button data-source="self" class="active">自编剧场</button>
+          <button data-source="book">书中剧场</button>
+        </div>
+        <div class="seg" id="lesson-level">
+          <button data-level="ALL" class="active">全部</button>
+          <button data-level="N5">N5</button>
+          <button data-level="N4">N4</button>
+          <button data-level="N3">N3</button>
+          <button data-level="N2">N2</button>
+          <button data-level="N1">N1</button>
+        </div>
+        <span class="hint" id="lesson-count"></span>
+      </div>
+      <div id="lesson-list" class="lesson-grid"></div>
+    </div>
+    <div id="lesson-player" class="hidden"></div>
+  </section>
+
+  <!-- 单词闪卡 -->
+  <section id="view-flashcard" class="view">
+    <div class="toolbar">
+      <div class="seg" id="flash-level">
+        <button data-level="N5" class="active">N5</button>
+        <button data-level="N4">N4</button>
+        <button data-level="N3">N3</button>
+        <button data-level="N2">N2</button>
+        <button data-level="N1">N1</button>
+      </div>
+      <span class="hint" id="flash-progress-text"></span>
+      <span class="spacer"></span>
+      <button id="flash-restart" class="ghost small">换一组</button>
+    </div>
+    <div id="flash-area"></div>
+  </section>
+
+  <!-- 选择测验 -->
+  <section id="view-quiz" class="view">
+    <div class="toolbar">
+      <div class="seg" id="quiz-level">
+        <button data-level="N5" class="active">N5</button>
+        <button data-level="N4">N4</button>
+        <button data-level="N3">N3</button>
+        <button data-level="N2">N2</button>
+        <button data-level="N1">N1</button>
+        <button data-level="N5" data-daily="1" id="quiz-daily-opt" class="hidden"></button>
+      </div>
+      <span class="hint" id="quiz-progress-text"></span>
+      <span class="spacer"></span>
+      <button id="quiz-restart" class="ghost small">再来一轮</button>
+    </div>
+    <div id="quiz-area"></div>
+  </section>
+
+  <!-- 听写 -->
+  <section id="view-dictation" class="view">
+    <div class="toolbar">
+      <div class="seg" id="dict-level">
+        <button data-level="N5" class="active">N5</button>
+        <button data-level="N4">N4</button>
+        <button data-level="N3">N3</button>
+        <button data-level="N2">N2</button>
+        <button data-level="N1">N1</button>
+      </div>
+      <span class="hint" id="dict-progress-text"></span>
+      <span class="spacer"></span>
+      <button id="dict-restart" class="ghost small">换一组</button>
+    </div>
+    <div id="dict-area"></div>
+  </section>
+
+  <!-- 助词填空 -->
+  <section id="view-particles" class="view">
+    <div class="toolbar">
+      <div class="seg" id="particle-level">
+        <button data-level="N5" class="active">N5</button>
+        <button data-level="N4">N4</button>
+        <button data-level="N3">N3</button>
+        <button data-level="N2">N2</button>
+        <button data-level="N1">N1</button>
+      </div>
+      <span class="hint" id="particle-progress-text"></span>
+      <span class="spacer"></span>
+      <button id="particle-restart" class="ghost small">换一组</button>
+    </div>
+    <div id="particle-area"></div>
+  </section>
+
+  <!-- 五十音 -->
+  <section id="view-kana" class="view">
+    <div class="toolbar">
+      <div class="seg" id="kana-script">
+        <button data-script="hiragana" class="active">平假名</button>
+        <button data-script="katakana">片假名</button>
+      </div>
+      <span class="hint">清音・浊音・半浊音・拗音对照</span>
+    </div>
+    <div id="kana-content"></div>
+  </section>
+
+  <!-- 资料库 -->
+  <section id="view-library" class="view">
+    <div class="toolbar">
+      <div class="seg" id="lib-tabs">
+        <button data-lib="vocab" class="active">单词表</button>
+        <button data-lib="grammar">语法</button>
+        <button data-lib="dict">词典</button>
+        <button data-lib="phrases">口语</button>
+      </div>
+    </div>
+
+    <div id="lib-vocab" class="lib-pane active">
+      <div class="toolbar">
+        <div class="seg" id="vocab-level">
+          <button data-level="N5" class="active">N5</button>
+          <button data-level="N4">N4</button>
+          <button data-level="N3">N3</button>
+          <button data-level="N2">N2</button>
+          <button data-level="N1">N1</button>
+        </div>
+        <input id="vocab-search" class="search" type="search" placeholder="搜索单词 / 读音 / 中文释义">
+        <span id="vocab-count" class="hint"></span>
+      </div>
+      <div id="vocab-list" class="card-list"></div>
+      <div class="pager" id="vocab-pager"></div>
+    </div>
+
+    <div id="lib-grammar" class="lib-pane">
+      <div class="toolbar">
+        <div class="seg" id="grammar-level">
+          <button data-level="N5" class="active">N5</button>
+          <button data-level="N4">N4</button>
+          <button data-level="N3">N3</button>
+          <button data-level="N2">N2</button>
+          <button data-level="N1">N1</button>
+        </div>
+        <input id="grammar-search" class="search" type="search" placeholder="搜索语法 / 中文含义">
+        <span id="grammar-count" class="hint"></span>
+      </div>
+      <div id="grammar-list" class="card-list"></div>
+    </div>
+
+    <div id="lib-dict" class="lib-pane">
+      <div class="toolbar">
+        <input id="dict-search" class="search wide" type="search" placeholder="输入日语单词、假名或句子，如：会う、がっこう、食べる">
+      </div>
+      <div id="dict-result" class="card-list"></div>
+    </div>
+
+    <div id="lib-phrases" class="lib-pane">
+      <div class="toolbar">
+        <input id="phrase-search" class="search" type="search" placeholder="搜索口语">
+      </div>
+      <div id="phrase-list" class="card-list"></div>
+    </div>
+  </section>
+
+  <!-- 朗读 -->
+  <section id="view-speak" class="view">
+    <div class="panel">
+      <h3>文本朗读</h3>
+      <p class="hint">调用本地 GPT-SoVITS 角色音色合成日语语音；同一句 + 同一音色只合成一次，之后直接读缓存。</p>
+      <textarea id="speak-text" rows="4">おはようございます。今日も一緒に日本語を勉強しましょう。</textarea>
+      <div class="speak-actions">
+        <button id="speak-btn" class="primary">播放</button>
+        <select id="speak-voice"></select>
+        <span id="speak-status" class="hint"></span>
+      </div>
+      <div class="audio-wrap"><audio id="speak-audio" controls></audio></div>
+    </div>
+  </section>
+
+  <section id="view-settings" class="view">
+    <div class="settings-wrap">
+      <div class="panel">
+        <h3>设置</h3>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>默认音色</strong>
+            <span class="hint">朗读、单词、例句默认使用的角色声音（小剧场里每个角色仍用自己的声音）</span>
+          </div>
+          <select id="settings-voice"></select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>默认等级</strong>
+            <span class="hint">闪卡、测验、听写默认使用的 JLPT 等级</span>
+          </div>
+          <div class="seg" id="settings-level">
+            <button data-level="N5" class="active">N5</button>
+            <button data-level="N4">N4</button>
+            <button data-level="N3">N3</button>
+            <button data-level="N2">N2</button>
+            <button data-level="N1">N1</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>自动播放音频</strong>
+            <span class="hint">听写题出现时自动朗读读音（关闭后需手动点喇叭）</span>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" id="settings-autoplay">
+            自动朗读
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>学习进度</strong>
+            <span class="hint">XP、连续打卡、通关记录、错题本（存在浏览器本地）</span>
+          </div>
+          <button id="progress-reset" class="ghost small">重置学习进度</button>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>音频缓存</strong>
+            <span class="hint" id="cache-info">正在读取……</span>
+          </div>
+          <button id="cache-clear" class="ghost small">清理音频缓存</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footnote">
+  <span>内容来源：OpenJLPT（CC BY-SA 4.0）、本地词典与资料、DeepSeek 生成的原创小剧场；仅个人学习使用。</span>
+</footer>
+
+<div id="toast" class="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

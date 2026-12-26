@@ -1,0 +1,37 @@
+# ai_data 说明
+
+本目录存放补充资料与加工产物。`raw/` 下为下载的原始数据集（保持原样），`processed/` 为清洗后的中间产物。
+
+## 数据集来源与许可
+
+### OpenJLPT（语法、词汇、汉字）
+- 位置：`raw/OpenJLPT-main/`（下载自 https://github.com/evanclan/OpenJLPT）
+- 许可：**CC BY-SA 4.0**
+- 使用内容：JLPT N5–N1 词汇（7808）、汉字（2383）、语法（526），以及例句
+- 归因（NOTICE.md 摘要）：OpenJLPT 汇编自以下来源——
+  - Jonathan Waller's JLPT Resources (tanos.co.uk)，CC BY
+  - JMdict / KANJIDIC2（EDRDG），CC BY-SA 4.0
+  - Tatoeba 例句，CC BY 2.0 FR
+  - OpenJLPT 贡献者原创语法内容，CC BY-SA 4.0
+- 本项目对 N5/N4 语法与词汇补充的中文讲解/释义由 LLM 生成，作为 OpenJLPT 衍生数据同样按 CC BY-SA 4.0 使用；仅用于个人学习，不对外分发。
+
+### open-anki-jlpt-decks（备用词表）
+- 位置：`raw/open-anki-jlpt-decks-main/`
+- 来源：https://github.com/jamsinclair/open-anki-jlpt-decks （MIT）
+- 状态：已下载，暂未入库（OpenJLPT 已覆盖）。
+
+### 本地资料（user_data，只读未修改）
+- `user_data/data/词典/`：MOJi辞書、新時代日漢辭典、日汉双解词典 → 已索引到 `data/jp.db` 的 `dict_entry`（仅个人本地查询，不分发）。
+- `user_data/data/日语日常经典对话（推荐）.pdf` → 62 条口语句 → `phrase` 表。
+- `user_data/data/名、动、形、助词文法.docx` → 文法笔记全文 → `doc_note` 表。
+- `user_data/data/五十音字帖/`、`标日6册pdf/`、`综合日语电子书/`、`红蓝绿宝书/` 等：多数为扫描版 PDF（无文本层），暂未入库；JLPT 词表/语法已由 OpenJLPT 覆盖。
+
+## 重新生成索引
+
+```bash
+.venv/bin/python scripts/import_dict.py
+.venv/bin/python scripts/import_kana.py
+.venv/bin/python scripts/import_jlpt.py
+.venv/bin/python scripts/import_misc.py
+.venv/bin/python scripts/translate_content.py
+```

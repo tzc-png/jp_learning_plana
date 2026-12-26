@@ -1,0 +1,31 @@
+# 日语学习项目配置
+paths:
+  data_dir: data
+  db: data/jp.db
+  user_data: user_data
+  ai_data: ai_data
+  audio_cache: data/audio
+
+tts:
+  sock: data/tts.sock
+  python: /home/tzc/miniconda3/envs/plana/bin/python
+  default_voice: plana
+  lang: ja
+
+llm:
+  provider: deepseek
+  base_url: https://api.deepseek.com
+  model: deepseek-chat
+  api_key_env: DEEPSEEK_API_KEY
+  test_key_env: DEEPSEEK_API_KEY_TEST
+  use_test_key: true
+  temperature: 0.3
+  timeout: 120
+
+ollama:
+  host: http://127.0.0.1:11434
+  model: qwen2.5:14b
+
+app:
+  host: 0.0.0.0
+  port: 8765

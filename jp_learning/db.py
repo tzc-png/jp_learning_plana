@@ -1,0 +1,164 @@
+"""SQLite 数据库连接与 schema。"""
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+from .config import load_config
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+
+CREATE TABLE IF NOT EXISTS kana (
+    id INTEGER PRIMARY KEY,
+    hiragana TEXT NOT NULL,
+    katakana TEXT NOT NULL,
+    romaji TEXT NOT NULL,
+    category TEXT NOT NULL,      -- basic / dakuten / handakuten / yoon
+    row TEXT,
+    col TEXT,
+    voiced_of TEXT
+);
+
+CREATE TABLE IF NOT EXISTS vocab (
+    id INTEGER PRIMARY KEY,
+    level TEXT NOT NULL,
+    word TEXT NOT NULL,
+    reading TEXT,
+    romaji TEXT,
+    pitch TEXT,
+    pos TEXT,                    -- JSON array
+    meanings_en TEXT,            -- JSON array
+    meanings_zh TEXT,
+    examples TEXT,               -- JSON [{ja, furigana, en, zh?}]
+    jmdict_id TEXT,
+    source TEXT,
+    UNIQUE(level, word, reading)
+);
+CREATE INDEX IF NOT EXISTS idx_vocab_word ON vocab(word);
+CREATE INDEX IF NOT EXISTS idx_vocab_reading ON vocab(reading);
+
+CREATE TABLE IF NOT EXISTS kanji (
+    character TEXT PRIMARY KEY,
+    level TEXT,
+    strokes INTEGER,
+    grade INTEGER,
+    freq INTEGER,
+    radical TEXT,
+    onyomi TEXT,
+    kunyomi TEXT,
+    meanings_en TEXT,
+    words TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_kanji_level ON kanji(level);
+
+CREATE TABLE IF NOT EXISTS grammar (
+    id INTEGER PRIMARY KEY,
+    gid TEXT UNIQUE,
+    level TEXT,
+    pattern TEXT,
+    reading TEXT,
+    romaji TEXT,
+    meaning_en TEXT,
+    meaning_zh TEXT,
+    formation TEXT,
+    explanation_zh TEXT,
+    examples TEXT,               -- JSON [{ja, furigana, en, zh?}]
+    tags TEXT,
+    notes_en TEXT,
+    source TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_grammar_level ON grammar(level);
+
+CREATE TABLE IF NOT EXISTS dict_entry (
+    id INTEGER PRIMARY KEY,
+    source TEXT NOT NULL,
+    headword TEXT NOT NULL,
+    reading TEXT,
+    pitch TEXT,
+    content_html TEXT,
+    content_text TEXT,
+    UNIQUE(source, headword, reading)
+);
+CREATE INDEX IF NOT EXISTS idx_dict_headword ON dict_entry(headword);
+CREATE INDEX IF NOT EXISTS idx_dict_reading ON dict_entry(reading);
+CREATE VIRTUAL TABLE IF NOT EXISTS dict_fts USING fts5(
+    headword, reading, content_text,
+    content='dict_entry', content_rowid='id', tokenize='trigram'
+);
+CREATE TRIGGER IF NOT EXISTS dict_ai AFTER INSERT ON dict_entry BEGIN
+    INSERT INTO dict_fts(rowid, headword, reading, content_text)
+    VALUES (new.id, new.headword, new.reading, new.content_text);
+END;
+CREATE TRIGGER IF NOT EXISTS dict_ad AFTER DELETE ON dict_entry BEGIN
+    INSERT INTO dict_fts(dict_fts, rowid, headword, reading, content_text)
+    VALUES ('delete', old.id, old.headword, old.reading, old.content_text);
+END;
+CREATE TRIGGER IF NOT EXISTS dict_au AFTER UPDATE ON dict_entry BEGIN
+    INSERT INTO dict_fts(dict_fts, rowid, headword, reading, content_text)
+    VALUES ('delete', old.id, old.headword, old.reading, old.content_text);
+    INSERT INTO dict_fts(rowid, headword, reading, content_text)
+    VALUES (new.id, new.headword, new.reading, new.content_text);
+END;
+
+CREATE TABLE IF NOT EXISTS phrase (
+    id INTEGER PRIMARY KEY,
+    ja TEXT NOT NULL,
+    zh TEXT,
+    category TEXT,
+    source TEXT,
+    UNIQUE(ja, zh)
+);
+CREATE INDEX IF NOT EXISTS idx_phrase_ja ON phrase(ja);
+
+CREATE TABLE IF NOT EXISTS doc_note (
+    id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    content TEXT,
+    source TEXT,
+    UNIQUE(title, source)
+);
+
+CREATE TABLE IF NOT EXISTS lesson (
+    id INTEGER PRIMARY KEY,
+    slug TEXT UNIQUE,
+    title TEXT,
+    subtitle TEXT,
+    topic TEXT,
+    level TEXT,
+    mascot TEXT,
+    content TEXT,               -- JSON: scene/lines/vocab/grammar/quiz
+    order_no INTEGER,
+    source TEXT
+);
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+
+def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
+    if db_path is None:
+        db_path = load_config().path(load_config().paths.db)
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(db_path))
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def init_db(db_path: str | Path | None = None) -> None:
+    con = connect(db_path)
+    try:
+        con.executescript(SCHEMA)
+        con.commit()
+    finally:
+        con.close()
+
+
+def set_meta(con: sqlite3.Connection, key: str, value: str) -> None:
+    con.execute(
+        "INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value),
+    )
