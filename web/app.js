@@ -295,9 +295,9 @@ function renderHomeDaily(tasks) {
 function gotoDailyTask(task) {
   const lv = state.defaultLevel;
   if (task === "vocab_card" || task === "vocab_review") {
-    flash.level = lv; flash.mode = "study"; flash.items = []; vocabTool = "card"; switchTab("flashcard");
+    flash.level = lv; vocabSub = "today"; flash.mode = "study"; flash.items = []; vocabTool = "card"; switchTab("flashcard");
   } else if (task === "vocab_quiz") {
-    quizState.level = lv; quizState.mode = "today"; quizState.daily = false; quizState.items = []; vocabTool = "quiz"; switchTab("flashcard");
+    quizState.level = lv; vocabSub = "today"; quizState.mode = "today"; quizState.daily = false; quizState.items = []; vocabTool = "quiz"; switchTab("flashcard");
   } else if (task === "grammar_card" || task === "grammar_review") {
     gramState.level = lv; gramState.tool = "card"; gramState.sub = "today"; switchTab("grammar");
   } else if (task === "grammar_quiz") {
@@ -575,6 +575,7 @@ function completeLesson(slug) {
 // ── 单词卡 ──────────────────────────────────────────────────────────────
 // ── 单词卡 / 小测验（合并标签） ─────────────────────────────────────────────
 let vocabTool = "card";
+let vocabSub = "today";
 function applyVocabToolUI() {
   $$("#vocab-tool button").forEach(x => x.classList.toggle("active", x.dataset.tool === vocabTool));
   const cardPane = $("#vocab-card-pane"), quizPane = $("#vocab-quiz-pane");
@@ -582,11 +583,11 @@ function applyVocabToolUI() {
   if (quizPane) quizPane.classList.toggle("active", vocabTool === "quiz");
   const lv = vocabTool === "quiz" ? quizState.level : flash.level;
   $$("#word-level button").forEach(x => x.classList.toggle("active", x.dataset.level === lv));
-  const labels = vocabTool === "card" ? ["今日学习", "自由练习"] : ["今日练习", "随机练习"];
-  const isToday = vocabTool === "quiz" ? quizState.mode === "today" : flash.mode === "study";
-  $$("#word-sub button").forEach((b, i) => {
-    b.textContent = labels[i];
-    b.classList.toggle("active", (b.dataset.sub === "today") === isToday);
+  flash.mode = vocabSub === "today" ? "study" : "free";
+  quizState.mode = vocabSub === "today" ? "today" : "random";
+  $$("#word-sub button").forEach(b => {
+    b.textContent = b.dataset.sub === "today" ? "今日学习" : "自由练习";
+    b.classList.toggle("active", b.dataset.sub === vocabSub);
   });
   const fp = $("#flash-progress-text"), qp = $("#quiz-progress-text");
   if (fp) fp.classList.toggle("hidden", vocabTool !== "card");
@@ -621,14 +622,11 @@ $("#word-level").addEventListener("click", (e) => {
 $("#word-sub").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  const today = b.dataset.sub === "today";
+  vocabSub = b.dataset.sub === "today" ? "today" : "free";
+  applyVocabToolUI();
   if (vocabTool === "quiz") {
-    quizState.mode = today ? "today" : "random";
-    applyVocabToolUI();
     startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
   } else {
-    flash.mode = today ? "study" : "free";
-    applyVocabToolUI();
     flash.items = [];
     loadFlash(true);
   }
@@ -766,8 +764,9 @@ async function loadQuiz() {
 async function startQuiz({ level, count, daily, mode = "today" }) {
   quizState.starting = true;
   vocabTool = "quiz";
-  applyVocabToolUI();
   quizState.level = level; quizState.daily = daily; quizState.mode = mode;
+  vocabSub = mode === "today" ? "today" : "free";
+  applyVocabToolUI();
   quizState.items = []; quizState.idx = 0; quizState.correct = 0; quizState.answered = false;
   applyVocabToolUI();
   $("#quiz-area").innerHTML = `<div class="empty">正在出题……</div>`;
@@ -780,8 +779,8 @@ async function startQuiz({ level, count, daily, mode = "today" }) {
       $("#quiz-progress-text").textContent = "";
       $("#quiz-area").innerHTML = `<div class="result-card">
         <img src="${MASCOT("cheerful")}" alt="">
-        <h3>今日练习完成！</h3>
-        <p>今天的新词和到期复习都清完了。可以切到「随机练习」随便巩固一下。</p>
+        <h3>今日学习完成！</h3>
+        <p>今天的新词和到期复习都清完了。可以切到「自由练习」随便巩固一下。</p>
       </div>`;
       return;
     }
@@ -907,7 +906,7 @@ function renderDictation() {
     $("#dict-progress-text").textContent = "";
     area.innerHTML = `<div class="result-card">
       <img src="${MASCOT("cheerful")}" alt="">
-      <h3>${dictState.mode === "today" ? "今日练习完成！" : "这里还没有题目"}</h3>
+      <h3>${dictState.mode === "today" ? "今日学习完成！" : "这里还没有题目"}</h3>
       <p>${dictState.mode === "today" ? "今天的新词和到期复习都清完了，或者先去「单词卡」学几个新词再来听写。" : "换一个等级试试。"}</p>
     </div>`;
     return;
@@ -1651,9 +1650,8 @@ const gramCard = { items: [], idx: 0, known: 0, forgot: 0 };
 const gramQuiz = { items: [], idx: 0, correct: 0, answered: false };
 
 function grammarSubLabels() {
-  const labels = gramState.tool === "card" ? ["今日学习", "自由练习"] : ["今日练习", "随机练习"];
   $$("#grammar-sub button").forEach((b, i) => {
-    b.textContent = labels[i];
+    b.textContent = ["今日学习", "自由练习"][i];
     b.classList.toggle("active", b.dataset.sub === gramState.sub);
   });
 }
@@ -1667,7 +1665,7 @@ async function loadGrammarTab() {
 $("#grammar-tool").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
-  gramState.tool = b.dataset.tool; gramState.sub = "today";
+  gramState.tool = b.dataset.tool;
   loadGrammarTab();
 });
 $("#grammar-level").addEventListener("click", (e) => {
@@ -1814,7 +1812,7 @@ async function startGrammarQuiz() {
     if (gramState.sub === "today") markDaily("grammar_quiz", 0, 0);
     $("#grammar-area").innerHTML = gramState.sub === "today"
       ? `<div class="result-card"><img src="${MASCOT("cheerful")}" alt=""><h3>今日语法练习完成！</h3>
-         <p>今天的新语法和到期复习都清完了。可以切到「随机练习」巩固一下，或先去「语法卡」学几个新语法。</p></div>`
+         <p>今天的新语法和到期复习都清完了。可以切到「自由练习」巩固一下，或先去「语法卡」学几个新语法。</p></div>`
       : `<div class="empty">题库暂时没有这个等级的语法题</div>`;
     return;
   }
