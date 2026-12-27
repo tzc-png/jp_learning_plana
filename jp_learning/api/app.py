@@ -408,21 +408,36 @@ def _has_kanji(s: str) -> bool:
 
 
 @app.get("/api/quiz")
-def quiz(level: str = "N5", count: int = 8):
-    """选择题：词→义 / 义→词 / 词→读音（仅含汉字词）混合。"""
+def quiz(level: str = "N5", count: int = 8, mode: str = "random"):
+    """选择题：词→义 / 义→词 / 词→读音（仅含汉字词）混合。
+
+    mode=today：只考今日学习队列里的词（到期复习 + 今日新词）；
+    mode=random：该等级随机出题。
+    """
     con = _db()
     try:
         pool = _vocab_pool(con, level)
+        if mode == "today":
+            targets = srs.today_queue(con, level=level, limit=max(count * 2, 20))
+        else:
+            targets = None
+            rng0 = random.Random()
+            rng0.shuffle(pool)
+            targets = pool
+            for r in targets:
+                r["card_id"] = srs.find_card(con, r["id"])
     finally:
         con.close()
     if len(pool) < 8:
         raise HTTPException(400, "词库不足")
+    if mode == "today" and not targets:
+        return {"level": level, "mode": mode, "items": []}
     rng = random.Random()
-    rng.shuffle(pool)
-    pool = [r for r in pool if r["word"] and r["reading"]]
+    rng.shuffle(targets)
+    targets = [r for r in targets if r["word"] and r["reading"]]
     questions = []
     used_words = set()
-    for r in pool:
+    for r in targets:
         if len(questions) >= count:
             break
         if r["word"] in used_words:
@@ -430,8 +445,8 @@ def quiz(level: str = "N5", count: int = 8):
         can_reading = _has_kanji(r["word"]) and r["word"] != r["reading"]
         modes = ["w2m", "m2w"] + (["w2r"] if can_reading else [])
         rng.shuffle(modes)
-        for mode in modes:
-            if mode == "w2m":
+        for qmode in modes:
+            if qmode == "w2m":
                 opts = [r["meanings_zh"]]
                 for o in pool:
                     if len(opts) >= 4:
@@ -447,7 +462,7 @@ def quiz(level: str = "N5", count: int = 8):
                 else:
                     q = f"「{r['word']}」（{r['reading']}）的意思是？"
                 audio = r["word"]
-            elif mode == "m2w":
+            elif qmode == "m2w":
                 opts = [r["word"]]
                 for o in pool:
                     if len(opts) >= 4:
@@ -480,17 +495,11 @@ def quiz(level: str = "N5", count: int = 8):
                 "q": q, "choices": choices, "answer": choices.index(answer),
                 "audio": audio, "word": r["word"], "reading": r["reading"],
                 "meaning_zh": r["meanings_zh"], "pos_zh": r.get("pos_zh") or "",
-                "mode": mode, "vocab_id": r["id"],
+                "mode": qmode, "card_id": r.get("card_id"),
             })
             used_words.add(r["word"])
             break
-    con2 = _db()
-    try:
-        for q in questions:
-            q["card_id"] = srs.get_or_create_card(con2, q.pop("vocab_id"))
-    finally:
-        con2.close()
-    return {"level": level, "items": questions}
+    return {"level": level, "mode": mode, "items": questions}
 
 
 @app.get("/api/flashcards")
@@ -512,26 +521,48 @@ def flashcards(level: str = "N5", count: int = 20):
 
 
 @app.get("/api/dictation")
-def dictation(level: str = "N5", count: int = 8):
-    """听写：给出读音音频文本与检查用的读音/罗马音。"""
+def dictation(level: str = "N5", count: int = 8, mode: str = "random"):
+    """听写：给出读音音频文本与检查用的读音/罗马音。
+
+    mode=today：只考今日学习队列里的词；mode=random：随机。
+    """
     con = _db()
     try:
-        rows = _rows(
-            con,
-            """SELECT v.id, v.word, v.reading, v.romaji, v.meanings_zh
-               FROM vocab v
-               WHERE v.level=? AND length(v.meanings_zh)>0 AND length(v.reading) BETWEEN 3 AND 8
-                 AND v.reading GLOB '*[ぁ-ん]*'
-                 AND v.id = (SELECT MIN(v2.id) FROM vocab v2 WHERE v2.reading=v.reading AND v2.level=?)
-               ORDER BY RANDOM() LIMIT ?""",
-            (level, level, count),
-        )
-        for r in rows:
-            r["card_id"] = srs.get_or_create_card(con, r["id"])
-            r.pop("id", None)
+        if mode == "today":
+            queue = srs.today_queue(con, level=level, limit=max(count * 3, 30))
+            rows = []
+            seen = set()
+            for r in queue:
+                reading = r.get("reading") or ""
+                if not (3 <= len(reading) <= 8) or not re.search(r"[ぁ-ん]", reading):
+                    continue
+                if reading in seen:
+                    continue
+                seen.add(reading)
+                rows.append({
+                    "word": r["word"], "reading": reading, "romaji": r.get("romaji"),
+                    "meanings_zh": r["meanings_zh"], "card_id": r["card_id"],
+                })
+            rng = random.Random()
+            rng.shuffle(rows)
+            rows = rows[:count]
+        else:
+            rows = _rows(
+                con,
+                """SELECT v.id, v.word, v.reading, v.romaji, v.meanings_zh
+                   FROM vocab v
+                   WHERE v.level=? AND length(v.meanings_zh)>0 AND length(v.reading) BETWEEN 3 AND 8
+                     AND v.reading GLOB '*[ぁ-ん]*'
+                     AND v.id = (SELECT MIN(v2.id) FROM vocab v2 WHERE v2.reading=v.reading AND v2.level=?)
+                   ORDER BY RANDOM() LIMIT ?""",
+                (level, level, count),
+            )
+            for r in rows:
+                r["card_id"] = srs.find_card(con, r["id"])
+                r.pop("id", None)
     finally:
         con.close()
-    return {"level": level, "items": rows}
+    return {"level": level, "mode": mode, "items": rows}
 
 
 @app.get("/api/particles")
@@ -616,13 +647,7 @@ class ReviewReq(BaseModel):
 def study_today(level: str = "N5"):
     con = _db()
     try:
-        due = srs.stats(con)["due_today"]
-        new_avail = con.execute(
-            "SELECT COUNT(*) FROM vocab v WHERE v.level=? AND length(v.meanings_zh)>0 "
-            "AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)",
-            (level,),
-        ).fetchone()[0]
-        return {"level": level, "new_avail": new_avail, "review_due": due}
+        return srs.today_summary(con, level)
     finally:
         con.close()
 

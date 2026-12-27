@@ -11,9 +11,18 @@ _scheduler = Scheduler()
 
 RATING = {1: Rating.Again, 2: Rating.Hard, 3: Rating.Good, 4: Rating.Easy}
 
+# 每个等级每天最多引入的新词数
+DAILY_NEW = 10
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _day_bounds_utc() -> tuple[str, str]:
+    """本地今天 00:00 ~ 明天 00:00，转成 UTC ISO 字符串（与存储时间格式一致）。"""
+    start = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    return start.astimezone(timezone.utc).isoformat(), (start + timedelta(days=1)).astimezone(timezone.utc).isoformat()
 
 
 def _rows(con, sql: str, args: tuple = ()) -> list[dict]:
@@ -69,9 +78,9 @@ def get_or_create_card(con, vocab_id: int, item_type: str = "vocab") -> int:
         return row["id"]
     now = _now().isoformat()
     con.execute(
-        "INSERT INTO card(item_type, item_id, state, step, stability, difficulty, due, last_review) "
-        "VALUES(?, ?, 1, 0, NULL, NULL, ?, NULL)",
-        (item_type, vocab_id, now),
+        "INSERT INTO card(item_type, item_id, state, step, stability, difficulty, due, last_review, created_at) "
+        "VALUES(?, ?, 1, 0, NULL, NULL, ?, NULL, ?)",
+        (item_type, vocab_id, now, now),
     )
     con.commit()
     return con.execute(
@@ -79,11 +88,19 @@ def get_or_create_card(con, vocab_id: int, item_type: str = "vocab") -> int:
     ).fetchone()["id"]
 
 
+def find_card(con, vocab_id: int, item_type: str = "vocab") -> int | None:
+    row = con.execute(
+        "SELECT id FROM card WHERE item_type=? AND item_id=?", (item_type, vocab_id)
+    ).fetchone()
+    return row["id"] if row else None
+
+
 def review_card(con, card_id: int, rating: int) -> dict:
     """复习一张卡片，返回更新后的卡片字段。"""
     row = con.execute("SELECT * FROM card WHERE id=?", (card_id,)).fetchone()
     if not row:
         raise ValueError(f"card {card_id} 不存在")
+    was_new = row["last_review"] is None
     card = _row_to_card(dict(row))
     new_card, _ = _scheduler.review_card(card, RATING[int(rating)], _now())
     f = _card_to_fields(new_card)
@@ -95,21 +112,29 @@ def review_card(con, card_id: int, rating: int) -> dict:
         "INSERT INTO review_log(card_id, rating, reviewed_at) VALUES(?, ?, ?)",
         (card_id, int(rating), _now().isoformat()),
     )
-    _mark_studied(con, review_delta=1)
+    if was_new:
+        _mark_studied(con, new_delta=1)
+    else:
+        _mark_studied(con, review_delta=1)
     con.commit()
     return {"id": card_id, **f, "rating": int(rating)}
 
 
+_CARD_VOCAB = """
+    SELECT c.id AS card_id, c.item_id, c.state, c.step, c.due,
+           v.id AS vid, v.id AS id, v.word, v.reading, v.romaji, v.pitch, v.pos_zh,
+           v.meanings_zh, v.examples, v.level
+    FROM card c JOIN vocab v ON v.id = c.item_id
+"""
+
+
 def due_cards(con, level: str | None = None, limit: int = 20) -> list[dict]:
-    """到期卡片（今日复习队列），返回单词 + card_id。"""
+    """到期复习卡（只含已经学过、FSRS 排期的卡），返回单词 + card_id。"""
     now = _now().isoformat()
-    sql = """
-        SELECT c.id AS card_id, c.item_id, c.state, c.step, c.due,
-               v.id AS vid, v.word, v.reading, v.romaji, v.pitch, v.pos_zh,
-               v.meanings_zh, v.examples, v.level
-        FROM card c JOIN vocab v ON v.id = c.item_id
-        WHERE c.item_type='vocab' AND c.due IS NOT NULL AND c.due <= ?
-    """
+    sql = _CARD_VOCAB + (
+        " WHERE c.item_type='vocab' AND c.last_review IS NOT NULL "
+        "AND c.due IS NOT NULL AND c.due <= ?"
+    )
     args: list = [now]
     if level:
         sql += " AND v.level=?"
@@ -122,37 +147,104 @@ def due_cards(con, level: str | None = None, limit: int = 20) -> list[dict]:
     return rows
 
 
-def assign_new_cards(con, level: str = "N5", n: int = 10) -> list[dict]:
-    """从「还没有卡片」的该等级单词里取 n 个建卡片，返回单词 + card_id。"""
+def _unreviewed_new(con, level: str, limit: int) -> list[dict]:
+    """已分配但还没复习过的新卡。"""
     rows = _rows(
         con,
-        """SELECT v.id AS vid, v.word, v.reading, v.romaji, v.pitch, v.pos_zh,
-                  v.meanings_zh, v.examples, v.level
-           FROM vocab v
-           WHERE v.level=? AND v.meanings_zh IS NOT NULL AND length(v.meanings_zh) > 0
-             AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)
-           ORDER BY v.id LIMIT ?""",
-        (level, n),
+        _CARD_VOCAB + " WHERE c.item_type='vocab' AND c.last_review IS NULL AND v.level=? "
+        "ORDER BY c.id LIMIT ?",
+        (level, limit),
     )
-    now = _now().isoformat()
     for r in rows:
-        con.execute(
-            "INSERT INTO card(item_type, item_id, state, step, stability, difficulty, due, last_review) "
-            "VALUES('vocab', ?, 1, 0, NULL, NULL, ?, NULL)",
-            (r["vid"], now),
+        r["examples"] = _json_field(r, "examples") or []
+    return rows
+
+
+def _new_assigned_today(con, level: str) -> int:
+    start, end = _day_bounds_utc()
+    return con.execute(
+        """SELECT COUNT(*) FROM card c JOIN vocab v ON v.id = c.item_id
+           WHERE c.item_type='vocab' AND v.level=?
+             AND c.created_at >= ? AND c.created_at < ?""",
+        (level, start, end),
+    ).fetchone()[0]
+
+
+def due_count(con, level: str | None = None) -> int:
+    sql = (
+        "SELECT COUNT(*) FROM card c WHERE c.item_type='vocab' "
+        "AND c.last_review IS NOT NULL AND c.due IS NOT NULL AND c.due <= ?"
+    )
+    args: list = [_now().isoformat()]
+    if level:
+        sql += " AND c.item_id IN (SELECT id FROM vocab WHERE level=?)"
+        args.append(level)
+    return con.execute(sql, tuple(args)).fetchone()[0]
+
+
+def assign_new_cards(con, level: str = "N5", n: int = DAILY_NEW) -> list[dict]:
+    """今日新词队列：先返回已分配未学的新卡；该等级今日新卡未到上限时再补新卡。"""
+    existing = _unreviewed_new(con, level, n)
+    quota = max(0, DAILY_NEW - _new_assigned_today(con, level))
+    take = min(n - len(existing), quota)
+    if take > 0:
+        rows = _rows(
+            con,
+            """SELECT v.id
+               FROM vocab v
+               WHERE v.level=? AND v.meanings_zh IS NOT NULL AND length(v.meanings_zh) > 0
+                 AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)
+               ORDER BY v.id LIMIT ?""",
+            (level, take),
         )
-    result = []
-    for r in rows:
-        cid = con.execute(
-            "SELECT id FROM card WHERE item_type='vocab' AND item_id=?", (r["vid"],)
-        ).fetchone()["id"]
-        item = {**r, "card_id": cid, "id": r["vid"]}
-        item["examples"] = _json_field(item, "examples") or []
-        result.append(item)
-    if result:
-        _mark_studied(con, new_delta=len(result))
-    con.commit()
-    return result
+        now = _now().isoformat()
+        for r in rows:
+            con.execute(
+                "INSERT INTO card(item_type, item_id, state, step, stability, difficulty, due, last_review, created_at) "
+                "VALUES('vocab', ?, 1, 0, NULL, NULL, ?, NULL, ?)",
+                (r["id"], now, now),
+            )
+        if rows:
+            con.commit()
+    return _unreviewed_new(con, level, n)
+
+
+def today_queue(con, level: str = "N5", limit: int = 20) -> list[dict]:
+    """今日练习队列：到期复习卡 + 今日新卡（测验/听写共用）。"""
+    return due_cards(con, level=level, limit=limit) + assign_new_cards(con, level=level, n=limit)
+
+
+def _new_studied_today(con, level: str) -> int:
+    start, end = _day_bounds_utc()
+    return con.execute(
+        """SELECT COUNT(*) FROM (
+               SELECT MIN(rl.reviewed_at) AS first_at
+               FROM review_log rl
+               JOIN card c ON c.id = rl.card_id
+               JOIN vocab v ON v.id = c.item_id
+               WHERE c.item_type='vocab' AND v.level=?
+               GROUP BY rl.card_id
+               HAVING MIN(rl.reviewed_at) >= ? AND MIN(rl.reviewed_at) < ?
+           )""",
+        (level, start, end),
+    ).fetchone()[0]
+
+
+def today_summary(con, level: str) -> dict:
+    """今日任务：新词已学/目标、到期复习数、该等级剩余未学新词总数。"""
+    pool = con.execute(
+        "SELECT COUNT(*) FROM vocab v WHERE v.level=? AND length(v.meanings_zh)>0 "
+        "AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)",
+        (level,),
+    ).fetchone()[0]
+    return {
+        "level": level,
+        "daily_new": DAILY_NEW,
+        "new_today": _new_studied_today(con, level),
+        "new_assigned": _new_assigned_today(con, level),
+        "new_pool": pool,
+        "review_due": due_count(con, level),
+    }
 
 
 def _streak(con) -> int:
@@ -186,11 +278,13 @@ def stats(con) -> dict:
     today = date.today().isoformat()
     dl = con.execute("SELECT * FROM daily_log WHERE date=?", (today,)).fetchone()
     today_new = dl["new_cards"] if dl else 0
+    start, end = _day_bounds_utc()
     today_review = con.execute(
-        "SELECT COUNT(*) FROM review_log WHERE reviewed_at >= ?", (today + "T00:00:00",)
+        "SELECT COUNT(*) FROM review_log WHERE reviewed_at >= ? AND reviewed_at < ?", (start, end)
     ).fetchone()[0]
     due_now = con.execute(
-        "SELECT COUNT(*) FROM card WHERE due IS NOT NULL AND due <= ?", (_now().isoformat(),)
+        "SELECT COUNT(*) FROM card WHERE last_review IS NOT NULL AND due IS NOT NULL AND due <= ?",
+        (_now().isoformat(),),
     ).fetchone()[0]
     return {
         "new": new_count, "learning": learning, "review": review, "relearning": relearning,

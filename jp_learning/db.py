@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS card (
     difficulty REAL,
     due TEXT,
     last_review TEXT,
+    created_at TEXT,
     UNIQUE(item_type, item_id)
 );
 CREATE INDEX IF NOT EXISTS idx_card_due ON card(due);
@@ -174,6 +175,13 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(card)")}
+        if cols and "created_at" not in cols:
+            con.execute("ALTER TABLE card ADD COLUMN created_at TEXT")
+            con.commit()
+    except sqlite3.Error:
+        pass
     return con
 
 

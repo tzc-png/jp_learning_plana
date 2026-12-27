@@ -216,7 +216,7 @@ async function loadHome() {
 
   let s = { streak: 0, total_reviews: 0, correct_rate: 0, learning: 0, review: 0, relearning: 0 };
   try { s = await api("/api/progress/stats"); } catch {}
-  let t = { new_avail: 0, review_due: 0 };
+  let t = { new_today: 0, daily_new: 10, new_pool: 0, review_due: 0 };
   try { t = await api(`/api/study/today?level=${state.defaultLevel}`); } catch {}
 
   $("#home-stats").innerHTML = `
@@ -225,7 +225,9 @@ async function loadHome() {
     <div class="stat-card"><div class="num">${s.correct_rate ? s.correct_rate + "%" : "—"}</div><div class="lbl">复习正确率</div></div>
     <div class="stat-card"><div class="num">${(s.learning || 0) + (s.review || 0) + (s.relearning || 0)}</div><div class="lbl">学习中单词</div></div>`;
 
-  $("#btn-daily").textContent = `今日学习：新词 ${t.new_avail || 0} · 复习 ${t.review_due || 0}`;
+  const btnDaily = $("#btn-daily");
+  btnDaily.textContent = `今日学习：新词 ${t.new_today || 0}/${t.daily_new || 10} · 复习 ${t.review_due || 0}`;
+  btnDaily.title = `${state.defaultLevel} 还有 ${t.new_pool || 0} 个没学的新词，每天最多学 ${t.daily_new || 10} 个`;
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
@@ -614,34 +616,52 @@ function renderFlash() {
 }
 
 // ── 选择测验 ──────────────────────────────────────────────────────────────
-const quizState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, daily: false, answered: false, starting: false };
+const quizState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, daily: false, mode: "today", answered: false, starting: false };
 
 async function loadQuiz() {
   if (quizState.items.length || quizState.starting) return;
-  await startQuiz({ level: quizState.level, count: 8, daily: false });
+  await startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
 }
+$("#quiz-mode").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  quizState.mode = b.dataset.mode;
+  $$("#quiz-mode button").forEach(x => x.classList.toggle("active", x === b));
+  startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
+});
 $("#quiz-level").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.dataset.daily) return;
   quizState.level = b.dataset.level;
   $$("#quiz-level button:not([data-daily])").forEach(x => x.classList.toggle("active", x === b));
-  startQuiz({ level: quizState.level, count: 8, daily: false });
+  startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
 });
 $("#quiz-restart").addEventListener("click", () => {
   const count = quizState.daily ? 3 : 8;
-  startQuiz({ level: quizState.level, count, daily: quizState.daily });
+  startQuiz({ level: quizState.level, count, daily: quizState.daily, mode: quizState.mode });
 });
 
-async function startQuiz({ level, count, daily }) {
+async function startQuiz({ level, count, daily, mode = "today" }) {
   quizState.starting = true;
   switchTab("quiz");
-  quizState.level = level; quizState.daily = daily;
+  quizState.level = level; quizState.daily = daily; quizState.mode = mode;
   quizState.items = []; quizState.idx = 0; quizState.correct = 0; quizState.answered = false;
+  $$("#quiz-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === mode));
   $$("#quiz-level button:not([data-daily])").forEach(x => x.classList.toggle("active", !daily && x.dataset.level === level));
   $("#quiz-area").innerHTML = `<div class="empty">正在出题……</div>`;
   try {
-    const data = await api(`/api/quiz?level=${encodeURIComponent(level)}&count=${count}`);
+    const data = await api(`/api/quiz?level=${encodeURIComponent(level)}&count=${count}&mode=${encodeURIComponent(mode)}`);
     quizState.items = data.items || [];
+    if (!quizState.items.length && mode === "today") {
+      quizState.starting = false;
+      $("#quiz-progress-text").textContent = "";
+      $("#quiz-area").innerHTML = `<div class="result-card">
+        <img src="${MASCOT("cheerful")}" alt="">
+        <h3>今日练习完成！</h3>
+        <p>今天的新词和到期复习都清完了。可以切到「随机练习」随便巩固一下。</p>
+      </div>`;
+      return;
+    }
     if (!quizState.items.length) throw new Error("题库生成失败");
   } catch (e) {
     quizState.starting = false;
@@ -717,12 +737,12 @@ function renderQuizResult() {
       <button class="ghost" id="quiz-home">回小课堂</button>
     </div>
   </div>`;
-  $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.daily ? 3 : 8, daily: quizState.daily });
+  $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.daily ? 3 : 8, daily: quizState.daily, mode: quizState.daily ? "random" : quizState.mode });
   $("#quiz-home").onclick = () => switchTab("home");
 }
 
 // ── 听写 ──────────────────────────────────────────────────────────────────
-const dictState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, answered: false };
+const dictState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, mode: "today", answered: false };
 
 function kataToHira(s) {
   return s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
@@ -733,11 +753,19 @@ function normDictation(s) {
 async function loadDictation(restart = false) {
   if (!restart && dictState.items.length) return;
   $$("#dict-level button").forEach(x => x.classList.toggle("active", x.dataset.level === dictState.level));
+  $$("#dict-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === dictState.mode));
   $("#dict-area").innerHTML = `<div class="empty">准备听写题目……</div>`;
-  const data = await api(`/api/dictation?level=${dictState.level}&count=8`);
+  const data = await api(`/api/dictation?level=${dictState.level}&count=8&mode=${encodeURIComponent(dictState.mode)}`);
   dictState.items = data.items; dictState.idx = 0; dictState.correct = 0; dictState.answered = false;
   renderDictation();
 }
+$("#dict-mode").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  dictState.mode = b.dataset.mode;
+  $$("#dict-mode button").forEach(x => x.classList.toggle("active", x === b));
+  loadDictation(true);
+});
 $("#dict-level").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
@@ -749,6 +777,15 @@ $("#dict-restart").addEventListener("click", () => loadDictation(true));
 
 function renderDictation() {
   const area = $("#dict-area");
+  if (!dictState.items.length) {
+    $("#dict-progress-text").textContent = "";
+    area.innerHTML = `<div class="result-card">
+      <img src="${MASCOT("cheerful")}" alt="">
+      <h3>${dictState.mode === "today" ? "今日练习完成！" : "这里还没有题目"}</h3>
+      <p>${dictState.mode === "today" ? "今天的新词和到期复习都清完了，或者先去「单词卡」学几个新词再来听写。" : "换一个等级试试。"}</p>
+    </div>`;
+    return;
+  }
   if (dictState.idx >= dictState.items.length) {
     const ratio = dictState.items.length ? dictState.correct / dictState.items.length : 0;
     const img = ratio >= 0.75 ? "delighted" : ratio >= 0.4 ? "cheerful" : "sheepish";
