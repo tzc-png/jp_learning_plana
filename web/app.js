@@ -291,6 +291,30 @@ function markDailyProgress(task, cur, total) {
     keepalive: true,
   }).catch(() => {});
 }
+let dailyDone = {};
+async function ensureDailyStatus(level) {
+  try {
+    const tasks = (await api(`/api/daily/today?level=${encodeURIComponent(level || state.defaultLevel)}`)).tasks || [];
+    const m = {};
+    tasks.forEach(t => { m[t.task] = t.done; });
+    dailyDone = m;
+  } catch {}
+}
+function isDailyDone(task) { return !!dailyDone[task]; }
+function renderDoneResult(areaSel, progressSel, type, level, again) {
+  $(progressSel).textContent = "";
+  $(areaSel).innerHTML = `<div class="result-card">
+    <img src="${MASCOT("delighted")}" alt="">
+    <h3>今日学习完成！</h3>
+    <p>这一项今天已经完成。可以回顾今日内容，或再来一轮巩固。</p>
+    <div class="result-actions">
+      <button class="ghost" id="done-review">回顾今日</button>
+      <button class="primary" id="done-again">再来一轮</button>
+    </div>
+  </div>`;
+  $("#done-review").onclick = () => openReview(type, level);
+  $("#done-again").onclick = again;
+}
 function renderHomeDaily(tasks) {
   const box = $("#home-daily");
   if (!box) return;
@@ -670,6 +694,11 @@ async function loadFlash(restart = false) {
     $("#flash-area").innerHTML = `<div class="empty">正在加载……</div>`;
     let items;
     if (flash.mode === "study") {
+      await ensureDailyStatus(flash.level);
+      if (!restart && isDailyDone("vocab_card")) {
+        renderDoneResult("#flash-area", "#flash-progress-text", "vocab", flash.level, () => loadFlash(true));
+        return;
+      }
       const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
       const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
       items = [...review.items, ...newc.items];
@@ -801,6 +830,13 @@ async function loadQuiz(force = false) {
   if (quizState.starting) return;
   applyVocabToolUI();
   const fresh = force || (quizState.mode === "random" && state.freeShuffle);
+  if (quizState.mode === "today" && !force) {
+    await ensureDailyStatus(quizState.level);
+    if (isDailyDone("vocab_quiz")) {
+      renderDoneResult("#quiz-area", "#quiz-progress-text", "vocab", quizState.level, () => loadQuiz(true));
+      return;
+    }
+  }
   const count = quizState.mode === "today" ? dailyCounts.quiz : 8;
   await startQuiz({ level: quizState.level, count, daily: quizState.daily, mode: quizState.mode, fresh });
 }
@@ -957,6 +993,13 @@ async function loadDictation(restart = false) {
     dictState.items = cached.items; dictState.idx = cached.idx; dictState.correct = cached.correct; dictState.answered = false;
     renderDictation();
     return;
+  }
+  if (dictState.mode === "today" && !restart) {
+    await ensureDailyStatus(dictState.level);
+    if (isDailyDone("dictation")) {
+      renderDoneResult("#dict-area", "#dict-progress-text", "vocab", dictState.level, () => loadDictation(true));
+      return;
+    }
   }
   dictState.loading = true;
   try {
@@ -1801,6 +1844,13 @@ async function startGrammarCards(force = false) {
     renderGrammarCard();
     return;
   }
+  if (gramState.sub === "today" && !force) {
+    await ensureDailyStatus(gramState.level);
+    if (isDailyDone("grammar_card")) {
+      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarCards(true));
+      return;
+    }
+  }
   gramCard.loading = true;
   gramCard.items = []; gramCard.idx = 0; gramCard.known = 0; gramCard.forgot = 0;
   $("#grammar-area").innerHTML = `<div class="empty">正在加载语法卡片……</div>`;
@@ -1940,6 +1990,13 @@ async function startGrammarQuiz(force = false) {
     gramQuiz.items = c.items; gramQuiz.idx = c.idx; gramQuiz.correct = c.correct; gramQuiz.answered = false;
     if (gramQuiz.idx >= gramQuiz.items.length) renderGrammarQuizResult(); else renderGrammarQuiz();
     return;
+  }
+  if (gramState.sub === "today" && !force) {
+    await ensureDailyStatus(gramState.level);
+    if (isDailyDone("grammar_quiz")) {
+      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarQuiz(true));
+      return;
+    }
   }
   gramQuiz.loading = true;
   gramQuiz.items = []; gramQuiz.idx = 0; gramQuiz.correct = 0; gramQuiz.answered = false;
