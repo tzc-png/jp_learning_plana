@@ -99,6 +99,11 @@
 
   <!-- 角色对话 -->
   <section id="view-chat" class="view">
+    <div class="view-head">
+      <h2>对话学习</h2>
+      <p class="hint">选一位角色用日语/中文聊天；难度控制角色回复的语法水平；你说错的日语句子会用中文纠正；聊天记录保存在服务端，可删除。</p>
+    </div>
+
     <div class="chat-chars" id="chat-chars"></div>
     <div class="toolbar">
       <div class="seg" id="chat-level">
@@ -140,6 +145,11 @@
 
   <!-- 单词卡 / 小测验 -->
   <section id="view-flashcard" class="view">
+    <div class="view-head">
+      <h2>单词卡 / 小测验</h2>
+      <p class="hint">今日学习 = 到期复习 + 每日新词（复习卡在前、新卡在后）；自由练习随机浏览；小测验考词义/读音 4 选 1，今日练习只考今日单词队列。</p>
+    </div>
+
     <div class="toolbar">
       <div class="seg" id="vocab-tool">
         <button data-tool="card" class="active">单词卡</button>
@@ -168,6 +178,11 @@
 
   <!-- 听写 -->
   <section id="view-dictation" class="view">
+    <div class="view-head">
+      <h2>听写</h2>
+      <p class="hint">听角色朗读，写出假名或罗马音；今日练习只考今日单词队列，随机练习按等级随机出题。</p>
+    </div>
+
     <div class="toolbar">
       <div class="seg" id="dict-mode">
         <button data-mode="today" class="active">今日练习</button>
@@ -190,6 +205,11 @@
 
   <!-- 语法 -->
   <section id="view-grammar" class="view">
+    <div class="view-head">
+      <h2>语法</h2>
+      <p class="hint">语法卡用 FSRS 安排复习（正面看句型与例句，翻面看含义、接续、讲解）；语法测验混合助词填空、含义/接续题与真题文法题。</p>
+    </div>
+
     <div class="toolbar">
       <div class="seg" id="grammar-tool">
         <button data-tool="card" class="active">语法卡</button>
@@ -216,6 +236,11 @@
 
   <!-- 资料库 -->
   <section id="view-library" class="view">
+    <div class="view-head">
+      <h2>资料库</h2>
+      <p class="hint">单词表、语法（含文法精讲图）、新日本语教程课本、五十音、词典与日常口语速查。</p>
+    </div>
+
     <div class="toolbar">
       <div class="seg" id="lib-tabs">
         <button data-lib="vocab" class="active">单词表</button>
@@ -294,6 +319,11 @@
 
   <!-- 朗读 -->
   <section id="view-speak" class="view">
+    <div class="view-head">
+      <h2>朗读测试</h2>
+      <p class="hint">输入日语文本，用角色音色合成朗读；同一句同一音色只合成一次（自动缓存）。</p>
+    </div>
+
     <div class="panel">
       <h3>文本朗读</h3>
       <p class="hint">调用本地 GPT-SoVITS 角色音色合成日语语音；同一句 + 同一音色只合成一次，之后直接读缓存。</p>
