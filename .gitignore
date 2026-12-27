@@ -1,6 +1,5 @@
 # ── 环境 ──
 .venv/
-.venv-ocr/
 __pycache__/
 *.pyc
 *.egg-info/
