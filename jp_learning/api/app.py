@@ -1434,6 +1434,7 @@ def chat_clear(character: str = ""):
 class AskReq(BaseModel):
     context: str = ""
     question: str = ""
+    ref: str = ""
 
 
 _ASK_SYSTEM = (
@@ -1446,6 +1447,79 @@ _ASK_SYSTEM = (
 )
 
 
+def _lesson_ask_context(content: dict, title: str = "", level: str = "") -> str:
+    """把小剧场课程内容整理成给 LLM 看的文本。"""
+    parts = []
+    head = f"小剧场《{title}》" + (f"（等级 {level}）" if level else "")
+    parts.append(head)
+    if content.get("scene"):
+        parts.append(f"场景：{content['scene']}")
+    if content.get("key_sentence"):
+        ks = str(content["key_sentence"])
+        if content.get("key_sentence_zh"):
+            ks += f"（{content['key_sentence_zh']}）"
+        parts.append(f"核心句型：{ks}")
+    lines = content.get("lines") or []
+    if lines:
+        parts.append("台词：")
+        for ln in lines:
+            if not isinstance(ln, dict):
+                continue
+            name = ln.get("name_zh") or ln.get("name_ja") or ln.get("speaker") or ""
+            ja = str(ln.get("ja") or "")
+            zh = str(ln.get("zh") or "")
+            parts.append(f"  {name}：{ja}" + (f"（{zh}）" if zh else ""))
+    vocab = content.get("vocab") or []
+    if vocab:
+        parts.append("词汇：")
+        for v in vocab:
+            if not isinstance(v, dict):
+                continue
+            w = str(v.get("word") or "")
+            rd = str(v.get("reading") or "")
+            m = str(v.get("meaning") or v.get("meaning_zh") or "")
+            parts.append(f"  {w}" + (f"（{rd}）" if rd else "") + (f" ＝ {m}" if m else ""))
+    grammar = content.get("grammar")
+    grams = grammar if isinstance(grammar, list) else ([grammar] if isinstance(grammar, dict) else [])
+    if grams:
+        parts.append("语法：")
+        for g in grams:
+            if not isinstance(g, dict):
+                continue
+            title_g = g.get("title") or g.get("pattern") or ""
+            pattern = g.get("pattern") or ""
+            expl = g.get("explanation") or "；".join(str(x) for x in [g.get("formation"), g.get("tip")] if x) or ""
+            parts.append(f"  {title_g}" + (f"（{pattern}）" if pattern else ""))
+            if expl:
+                parts.append(f"    讲解：{expl}")
+            for e in (g.get("examples") or [])[:3]:
+                if not isinstance(e, dict):
+                    continue
+                ja = str(e.get("ja") or "")
+                zh = str(e.get("zh") or "")
+                parts.append(f"    例：{ja}" + (f"（{zh}）" if zh else ""))
+    return "\n".join(parts)
+
+
+def _ask_ref_context(con, ref: str) -> str:
+    """按引用补全提问上下文（lesson:<slug> 等）。"""
+    if not ref or ":" not in ref:
+        return ""
+    kind, _, key = ref.partition(":")
+    if kind == "lesson":
+        row = con.execute("SELECT title, level, content FROM lesson WHERE slug=?", (key,)).fetchone()
+        if not row:
+            return ""
+        try:
+            content = json.loads(row["content"] or "{}")
+        except Exception:
+            content = {}
+        if not isinstance(content, dict):
+            content = {}
+        return _lesson_ask_context(content, row["title"] or "", row["level"] or "")
+    return ""
+
+
 @app.post("/api/ask")
 def ask_question(req: AskReq):
     question = (req.question or "").strip()
@@ -1454,9 +1528,17 @@ def ask_question(req: AskReq):
     if len(question) > 2000:
         raise HTTPException(400, "问题太长了")
     context = (req.context or "").strip()
+    ref_context = ""
+    if req.ref:
+        con = _db()
+        try:
+            ref_context = _ask_ref_context(con, req.ref)
+        finally:
+            con.close()
+    full = "\n\n".join(x for x in [context, ref_context] if x)
     msgs = [{"role": "system", "content": _ASK_SYSTEM}]
-    if context:
-        msgs.append({"role": "user", "content": f"我正在看的内容：\n{context}\n\n我的问题：{question}"})
+    if full:
+        msgs.append({"role": "user", "content": f"我正在看的内容：\n{full}\n\n我的问题：{question}"})
     else:
         msgs.append({"role": "user", "content": question})
     try:

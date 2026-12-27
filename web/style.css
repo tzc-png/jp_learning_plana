@@ -603,7 +603,7 @@ button.primary.small { padding: 5px 12px; font-size: 13px; }
   border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
 }
 .ask-dialog textarea:focus { outline: none; border-color: var(--purple); }
-.ask-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.ask-actions { display: flex; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .ask-answer {
   margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 12px;
   font-size: 14px; white-space: pre-wrap; word-break: break-word;

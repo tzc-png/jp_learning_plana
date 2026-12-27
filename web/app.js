@@ -384,7 +384,7 @@ async function renderLessonList() {
   $("#lesson-count").textContent = `共 ${list.length} 课`;
   if (!list.length) { $("#lesson-list").innerHTML = `<div class="empty">这个分类下暂时还没有课程</div>`; return; }
   $("#lesson-list").innerHTML = list.map((l, i) => `
-    <button class="lesson-card" data-slug="${esc(l.slug)}" data-ask="${esc(`小剧场《${l.title}》（等级 ${l.level || "N5"}，主题：${l.topic || ""}）`)}">
+    <button class="lesson-card" data-slug="${esc(l.slug)}" data-ask-ref="lesson:${esc(l.slug)}" data-ask="${esc(`小剧场《${l.title}》（等级 ${l.level || "N5"}，主题：${l.topic || ""}）`)}">
       ${prog.lessons && prog.lessons[l.slug] ? `<span class="done-badge">已通关</span>` : ""}
       <div class="lesson-no">LESSON ${String(i + 1).padStart(2, "0")} <span class="pos-tag lv">${esc(l.level || "N5")}</span>${String(l.source || "").startsWith("book") ? ' <span class="pos-tag lv">书本情景改编</span>' : ""} · ${esc(l.topic || "")}</div>
       <h3>${esc(l.title)}</h3>
@@ -426,7 +426,7 @@ async function openLesson(slug) {
     const avatar = `<div class="d-avatar ${key}"><img src="${avatarPath(key, lineEmotion(ln.ja))}" alt=""></div>`;
     const nameZh = ln.name_zh || (isPlana ? "普拉娜" : "阿罗娜");
     const nameJa = ln.name_ja || (isPlana ? "プラナ" : "アロナ");
-    return `<div class="d-line ${isPlana ? "plana" : "alona"}">
+    return `<div class="d-line ${isPlana ? "plana" : "alona"}" data-ask="${esc(`小剧场《${lesson.title}》台词：${nameZh}：${ln.ja || ""}${ln.zh ? `（${ln.zh}）` : ""}`)}">
       ${avatar}
       <div class="d-bubble">
         <div class="d-speaker">${esc(nameZh)} <span class="d-speaker-ja">${esc(nameJa)}</span></div>
@@ -1148,7 +1148,7 @@ function renderVocabCard(v) {
       </div>
       ${audioBtn(ex.ja || "")}
     </div>`).join("");
-  return `<div class="card" data-ask="${esc(`单词：${v.word}（${v.reading || ""}）＝ ${v.meanings_zh || ""}`)}">
+  return `<div class="card" data-ask="${esc(vocabAskContext(v))}">
     <div class="card-head">
       <span class="word jp">${esc(v.word)}</span>
       <span class="reading jp">${esc(v.reading || "")}</span>
@@ -1214,7 +1214,7 @@ async function loadGrammar() {
         </div>
         ${audioBtn(ex.ja || "")}
       </div>`).join("");
-    return `<div class="card" data-ask="${esc(`语法：${g.pattern}（${g.meaning_zh || g.meaning_en || ""}）`)}">
+    return `<div class="card" data-ask="${esc(grammarAskContext(g))}">
       <div class="card-head">
         <span class="grammar-pattern jp">${esc(g.pattern)}</span>
         ${g.romaji ? `<span class="reading">${esc(g.romaji)}</span>` : ""}
@@ -2203,6 +2203,21 @@ $("#speak-btn").addEventListener("click", async () => {
 });
 
 // ── 全局提问 ──────────────────────────────────────────────────────────────
+function vocabAskContext(v) {
+  const parts = [`单词：${v.word}（${v.reading || ""}）＝ ${v.meanings_zh || ""}`];
+  if (v.pos_zh) parts.push(`词性：${v.pos_zh}`);
+  const exs = (v.examples || []).slice(0, 3).map((e, i) => `  ${i + 1}. ${e.ja || ""}${e.zh ? `（${e.zh}）` : ""}`);
+  if (exs.length) parts.push(`例句：\n${exs.join("\n")}`);
+  return parts.join("\n");
+}
+function grammarAskContext(g) {
+  const parts = [`语法：${g.pattern}（${g.meaning_zh || g.meaning_en || ""}）`];
+  if (g.formation) parts.push(`接续：${g.formation}`);
+  if (g.explanation_zh) parts.push(`讲解：${g.explanation_zh}`);
+  const exs = (g.examples || []).slice(0, 3).map((e, i) => `  ${i + 1}. ${e.ja || ""}${e.zh ? `（${e.zh}）` : ""}`);
+  if (exs.length) parts.push(`例句：\n${exs.join("\n")}`);
+  return parts.join("\n");
+}
 function activeTab() {
   return document.querySelector("#tabs button.active")?.dataset.tab || "home";
 }
@@ -2278,7 +2293,9 @@ function captureAskContext() {
   return out.join("\n");
 }
 let askSelecting = false;
+let askRef = "";
 function openAsk() {
+  askRef = "";
   $("#ask-context").textContent = captureAskContext() || "（当前页面没有可捕获的上下文）";
   $("#ask-answer").classList.add("hidden");
   $("#ask-answer").innerHTML = "";
@@ -2299,10 +2316,11 @@ function cancelAskSelection() {
   document.body.classList.remove("ask-selecting");
   $("#ask-select-hint").classList.add("hidden");
 }
-function finishAskSelection(context) {
+function finishAskSelection(context, ref) {
   cancelAskSelection();
   if (!context) return;
-  $("#ask-context").textContent = context;
+  askRef = ref || "";
+  $("#ask-context").textContent = askRef ? `${context}\n（提问时会附带该课完整内容）` : context;
   $("#ask-answer").classList.add("hidden");
   $("#ask-answer").innerHTML = "";
   $("#ask-overlay").classList.remove("hidden");
@@ -2321,7 +2339,7 @@ async function submitAsk() {
     const r = await api("/api/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ context, question }),
+      body: JSON.stringify({ context, question, ref: askRef }),
     });
     ans.innerHTML = `<div class="ask-answer-text">${esc(r.answer).replace(/\n/g, "<br>")}</div>`;
   } catch (e) {
@@ -2341,7 +2359,7 @@ $("#ask-input").addEventListener("keydown", (e) => {
 document.addEventListener("click", (e) => {
   if (!askSelecting) return;
   const el = e.target.closest("[data-ask]");
-  if (el) { e.preventDefault(); e.stopPropagation(); finishAskSelection(el.dataset.ask); }
+  if (el) { e.preventDefault(); e.stopPropagation(); finishAskSelection(el.dataset.ask, el.dataset.askRef || ""); }
 }, true);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
