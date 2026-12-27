@@ -1048,6 +1048,32 @@ def progress_import(req: ImportReq):
         con.close()
 
 
+# ── 每日日常清单（首页勾选） ────────────────────────────────────────────────
+
+class DailyTaskReq(BaseModel):
+    task: str
+
+
+@app.get("/api/daily/today")
+def daily_today():
+    con = _db()
+    try:
+        return {"tasks": user_progress.today_tasks(con)}
+    finally:
+        con.close()
+
+
+@app.post("/api/daily/done")
+def daily_done(req: DailyTaskReq):
+    if req.task not in user_progress.TASK_LABELS:
+        raise HTTPException(400, "未知日常任务")
+    con = _db()
+    try:
+        return user_progress.mark_task_done(con, req.task)
+    finally:
+        con.close()
+
+
 # ── 设置（服务端配置） ──────────────────────────────────────────────────────
 
 class SettingsReq(BaseModel):

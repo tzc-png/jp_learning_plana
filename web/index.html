@@ -12,7 +12,7 @@
     <img class="brand-avatar" src="/static/assets/plana/cheerful.png" alt="Plana">
     <div>
       <h1>普拉娜の日语小课堂</h1>
-      <p class="sub">阿罗娜 &amp; 普拉娜陪你零基础闯 N5/N4</p>
+      <p class="sub">普拉娜陪你零基础闯 N5/N4</p>
     </div>
   </div>
   <nav class="tabs" id="tabs">
@@ -55,6 +55,8 @@
         </div>
       </div>
     </div>
+
+    <div id="home-daily" class="daily-card"></div>
 
     <div class="stat-row" id="home-stats"></div>
 
@@ -148,16 +150,16 @@
     </div>
     <div id="vocab-card-pane" class="vocab-pane active">
       <div class="toolbar">
-        <div class="seg" id="flash-mode">
-          <button data-mode="study" class="active">今日学习</button>
-          <button data-mode="free">自由练习</button>
-        </div>
         <div class="seg" id="flash-level">
           <button data-level="N5" class="active">N5</button>
           <button data-level="N4">N4</button>
           <button data-level="N3">N3</button>
           <button data-level="N2">N2</button>
           <button data-level="N1">N1</button>
+        </div>
+        <div class="seg" id="flash-mode">
+          <button data-mode="study" class="active">今日学习</button>
+          <button data-mode="free">自由练习</button>
         </div>
         <span class="hint" id="flash-progress-text"></span>
         <span class="spacer"></span>
@@ -167,10 +169,6 @@
     </div>
     <div id="vocab-quiz-pane" class="vocab-pane">
       <div class="toolbar">
-        <div class="seg" id="quiz-mode">
-          <button data-mode="today" class="active">今日练习</button>
-          <button data-mode="random">随机练习</button>
-        </div>
         <div class="seg" id="quiz-level">
           <button data-level="N5" class="active">N5</button>
           <button data-level="N4">N4</button>
@@ -178,6 +176,10 @@
           <button data-level="N2">N2</button>
           <button data-level="N1">N1</button>
           <button data-level="N5" data-daily="1" id="quiz-daily-opt" class="hidden"></button>
+        </div>
+        <div class="seg" id="quiz-mode">
+          <button data-mode="today" class="active">今日练习</button>
+          <button data-mode="random">随机练习</button>
         </div>
         <span class="hint" id="quiz-progress-text"></span>
         <span class="spacer"></span>
@@ -190,16 +192,16 @@
   <!-- 听写 -->
   <section id="view-dictation" class="view">
     <div class="toolbar">
-      <div class="seg" id="dict-mode">
-        <button data-mode="today" class="active">今日练习</button>
-        <button data-mode="random">随机练习</button>
-      </div>
       <div class="seg" id="dict-level">
         <button data-level="N5" class="active">N5</button>
         <button data-level="N4">N4</button>
         <button data-level="N3">N3</button>
         <button data-level="N2">N2</button>
         <button data-level="N1">N1</button>
+      </div>
+      <div class="seg" id="dict-mode">
+        <button data-mode="today" class="active">今日练习</button>
+        <button data-mode="random">随机练习</button>
       </div>
       <span class="hint" id="dict-progress-text"></span>
       <span class="spacer"></span>

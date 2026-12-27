@@ -223,6 +223,13 @@ CREATE TABLE IF NOT EXISTS user_state (
     value TEXT
 );
 
+CREATE TABLE IF NOT EXISTS daily_task (
+    date TEXT NOT NULL,
+    task TEXT NOT NULL,
+    done_at TEXT NOT NULL,
+    PRIMARY KEY (date, task)
+);
+
 CREATE TABLE IF NOT EXISTS lesson_progress (
     slug TEXT PRIMARY KEY,
     done_at TEXT NOT NULL
@@ -265,10 +272,13 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
         has_entry = con.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='entry_question'"
         ).fetchone()
+        has_task = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='daily_task'"
+        ).fetchone()
         has_textbook = con.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='textbook_lesson'"
         ).fetchone()
-        if not has_stage or not has_exam or not has_progress or not has_entry or not has_textbook:
+        if not has_stage or not has_exam or not has_progress or not has_entry or not has_task or not has_textbook:
             con.executescript(SCHEMA)
             con.commit()
     except sqlite3.Error:

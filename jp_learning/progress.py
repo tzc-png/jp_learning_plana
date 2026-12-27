@@ -129,7 +129,35 @@ def reset(con) -> None:
     con.execute("DELETE FROM lesson_progress")
     con.execute("DELETE FROM mistake")
     con.execute("DELETE FROM user_state")
+    con.execute("DELETE FROM daily_task")
     con.commit()
+
+
+TASKS = [
+    ("vocab_card", "单词卡 · 今日学习"),
+    ("vocab_quiz", "小测验 · 今日练习"),
+    ("grammar_card", "语法卡 · 今日学习"),
+    ("grammar_quiz", "语法测验 · 今日练习"),
+    ("dictation", "听写 · 今日练习"),
+]
+TASK_LABELS = dict(TASKS)
+
+
+def mark_task_done(con, task: str) -> dict:
+    today = date.today().isoformat()
+    con.execute(
+        "INSERT INTO daily_task(date, task, done_at) VALUES(?,?,?) "
+        "ON CONFLICT(date, task) DO UPDATE SET done_at=excluded.done_at",
+        (today, task, _now()),
+    )
+    con.commit()
+    return {"date": today, "task": task}
+
+
+def today_tasks(con) -> list[dict]:
+    today = date.today().isoformat()
+    done = {r["task"] for r in con.execute("SELECT task FROM daily_task WHERE date=?", (today,))}
+    return [{"task": k, "label": v, "done": k in done} for k, v in TASKS]
 
 
 def is_empty(p: dict) -> bool:
