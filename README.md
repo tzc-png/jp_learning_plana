@@ -6,7 +6,7 @@
 
 ## 当前进度
 
-- [x] **阶段 1：语音服务** `GPT_Sovits/`（自包含，复用 conda `plana` 解释器，不修改该环境）
+- [x] **阶段 1：语音服务** `GPT_Sovits/`（自包含，运行在本项目独立的 conda `jp_learning` 环境）
   - 6 个角色音色：`alona_jp`（阿罗娜日配）、`ibuki`（伊吹）、`alice`（爱丽丝）、`yuzu`（柚子）、`seiya`（圣娅）、`plana`（普拉娜）
   - 支持 v2 与 v2ProPlus（含 ERes2NetV2 说话人向量）、多角色热切换、句内切分、时长异常重试防截断
 - [x] **阶段 2：实质内容** `data/jp.db`
@@ -125,12 +125,13 @@ jp_learning/
 ├── web/                    轻量前端（原生 HTML/CSS/JS，无构建链；assets 头像不入 git）
 ├── scripts/                导入、翻译、验证、OCR、启动脚本
 ├── data/                   jp.db、audio 缓存、TTS 样本、日志（不入 git）
-└── .venv/                  Python 3.12 环境（不含 torch，不入 git）
+├── .venv/                  Python 3.12 环境（Web/脚本，不含 torch，不入 git）
+└── (conda jp_learning)     独立 Python 3.10 环境（torch cu124、TTS 推理、EasyOCR）
 ```
 
 ## 语音服务说明
 
-- 运行环境：`/home/tzc/miniconda3/envs/plana/bin/python`（**只使用，不修改**）
+- 运行环境：conda `jp_learning` 环境（`/home/tzc/miniconda3/envs/jp_learning/bin/python`，本项目独立环境，训练/推理所需 torch 等依赖都在其中；不再依赖其他项目的 `plana` 环境）
 - 引擎来源：从 `plana_chat/voice/plana_engine` 拷贝；v2ProPlus 所需 SV 模块与权重从本机 GPT-SoVITS 安装拷贝
 - 模型：`GPT_Sovits/models/<voice>/`，每个音色含 `gpt.ckpt`、`sovits.pth`、`refs.json`（3 条参考音频与文本）、`character.json`
 - Socket 协议（`data/tts.sock`）：
@@ -152,12 +153,12 @@ jp_learning/
 .venv/bin/python scripts/import_exam.py          # 真题题库 -> exam_question 表（晋级考核用）
 .venv/bin/python scripts/import_entry_test.py    # 入门班结课测试 doc -> entry_question 表
 .venv/bin/python scripts/import_grammar_notes.py # 文法精讲图片 -> web/assets/grammar_notes + data/grammar_notes.json
-.venv-ocr/bin/python scripts/ocr_textbook.py --all --workers 4   # OCR《新日本语教程》6 册（ai_data/processed/textbook_ocr/，可断点续跑）
+/home/tzc/miniconda3/envs/jp_learning/bin/python scripts/ocr_textbook.py --all --workers 2  # OCR《新日本语教程》6 册（GPU，ai_data/processed/textbook_ocr/，可断点续跑）
 .venv/bin/python scripts/import_textbook.py --all                # OCR 文本 -> textbook_lesson（结构 + LLM 整理）
 ```
 
 ## 说明
 
-- 所有写入仅发生在 `/home/tzc/jp_learning` 内；`plana_chat` 与 conda `plana` 环境保持只读。
+- 所有写入仅发生在 `/home/tzc/jp_learning` 内；`plana_chat` 与 conda `plana` 环境保持只读（本项目现在使用独立 conda `jp_learning` 环境，不再依赖 `plana`）。
 - 内容来源与许可见 [ai_data/README.md](ai_data/README.md)。词典、教材仅作个人学习使用。
 - `tmp/` 仅作为临时文件交换区，不要存放重要文件。

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """逐个音色合成测试句并检查波形基本指标。
 
-用法：/home/tzc/miniconda3/envs/plana/bin/python scripts/test_tts.py
+用法：/home/tzc/miniconda3/envs/jp_learning/bin/python scripts/test_tts.py
 """
 from __future__ import annotations
 

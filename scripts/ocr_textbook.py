@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""OCR《新日本语教程》6 册扫描版（EasyOCR，ja + zh 双通道）。
+"""OCR《新日本语教程》6 册扫描版（EasyOCR 日文模型，conda jp_learning 环境，优先用 GPU）。
 
 输出：ai_data/processed/textbook_ocr/<book>/pNNN.txt（每页一个文件，可断点续跑）
       ai_data/processed/textbook_ocr/<book>_full.txt（合并）
 book: chu1 / chu2 / zhong1 / zhong2 / gao1 / gao2
 
 用法：
-  .venv-ocr/bin/python scripts/ocr_textbook.py --book chu1            # 单册
-  .venv-ocr/bin/python scripts/ocr_textbook.py --all --workers 3      # 6 册全做
+  /home/tzc/miniconda3/envs/jp_learning/bin/python scripts/ocr_textbook.py --book chu1
+  /home/tzc/miniconda3/envs/jp_learning/bin/python scripts/ocr_textbook.py --all --workers 2
 """
 from __future__ import annotations
 
@@ -42,7 +42,9 @@ _readers = None
 def _init_workers():
     global _readers
     import easyocr
-    ja = easyocr.Reader(["ja"], gpu=False, verbose=False)
+    import torch
+    use_gpu = torch.cuda.is_available()
+    ja = easyocr.Reader(["ja"], gpu=use_gpu, verbose=False)
     _readers = (ja,)
 
 
@@ -128,7 +130,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--book", choices=list(BOOKS))
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--workers", type=int, default=4)
+    ap.add_argument("--workers", type=int, default=2)
     args = ap.parse_args()
     books = list(BOOKS) if args.all else ([args.book] if args.book else None)
     if not books:

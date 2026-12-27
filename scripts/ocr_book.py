@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """把《超好笑！我是日语学习书》扫描版 OCR 成文本（日文 + 中文双通道）。
 
-用 EasyOCR（独立 .venv-ocr 环境），输出 ai_data/processed/book_ocr/ 每页一个 txt，
+用 EasyOCR（conda jp_learning 环境，.venv-ocr 已废弃），输出 ai_data/processed/book_ocr/ 每页一个 txt，
 以及合并文件 ai_data/processed/book_ocr_full.txt。
 
-用法：.venv-ocr/bin/python scripts/ocr_book.py
+用法：/home/tzc/miniconda3/envs/jp_learning/bin/python scripts/ocr_book.py
 """
 from __future__ import annotations
 

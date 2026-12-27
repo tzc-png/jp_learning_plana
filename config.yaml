@@ -8,7 +8,7 @@ paths:
 
 tts:
   sock: data/tts.sock
-  python: /home/tzc/miniconda3/envs/plana/bin/python
+  python: /home/tzc/miniconda3/envs/jp_learning/bin/python
   default_voice: plana
   lang: ja
 

@@ -13,7 +13,7 @@ ROOT="/home/tzc/jp_learning"
 cd "$ROOT" || { echo "找不到 $ROOT" >&2; exit 1; }
 
 PY_VENV="$ROOT/.venv/bin/python"
-PY_TTS="/home/tzc/miniconda3/envs/plana/bin/python"
+PY_TTS="/home/tzc/miniconda3/envs/jp_learning/bin/python"
 TTSPID="$ROOT/data/tts_server.pid"
 WEBPID="$ROOT/data/web.pid"
 SOCK="$ROOT/data/tts.sock"

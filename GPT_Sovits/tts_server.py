@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """GPT-SoVITS 多角色推理服务（Unix socket，独立于 plana_chat）。
 
-运行环境：conda plana（torch 2.6 + cu124），不修改该环境。
+运行环境：conda jp_learning（torch 2.6 + cu124，本项目独立环境）。
 模型：GPT_Sovits/models/<voice>/{gpt.ckpt,sovits.pth,refs.json,character.json}
 
 请求（一行 JSON）：

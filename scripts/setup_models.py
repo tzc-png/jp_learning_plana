@@ -2,7 +2,7 @@
 """把 tmp/model 与 plana_chat 的模型整理进 GPT_Sovits/models/，并挑选参考音频。
 
 只读取 tmp/model 与 plana_chat（绝不写入），所有产物写入 GPT_Sovits/models/。
-用法：/home/tzc/miniconda3/envs/plana/bin/python scripts/setup_models.py
+用法：/home/tzc/miniconda3/envs/jp_learning/bin/python scripts/setup_models.py
 """
 from __future__ import annotations
 

@@ -18,7 +18,7 @@
 | 词典 | `user_data/data/词典/`（4.1G） | 约 50 本 MDX/MDD：日汉双解、小学馆中日、新明解、大辞林、広辞苑、大辞泉、JMdict、MOJi、发音声调词典、类语词典等 |
 | 语音模型 | `tmp/model/`（约 4.7G） | 5 个角色：阿罗娜（日配/中配，v2）、伊吹（v2）、爱丽丝（v2ProPlus）、柚子（v2ProPlus）、圣娅（v2ProPlus），含 GPT/SoVITS 权重、参考音频、标注文本 |
 | 普拉娜模型 | `~/developer/plana_chat/voice/models/` | Plana-e15.ckpt、Plana_e16_s208.pth、ref.wav（**拷贝**入本项目，不动原目录） |
-| 运行环境 | conda `plana`（Python 3.10，torch 2.6+cu124） | 已有 GPT-SoVITS 推理依赖，**复用且不修改** |
+| 运行环境 | conda `jp_learning`（Python 3.10，torch 2.6+cu124） | 从 `plana` 克隆出本项目独立环境，不再依赖其他项目（`plana` 保持原样） |
 | 参考实现 | `~/developer/plana_chat` | Telegram 长轮询适配器、TTS 推理服务（Unix socket）、音频转 OGG/Opus、进程保活 |
 | 硬件 | RTX 4060 Laptop 8G、173G 空闲磁盘 | TTS 约占 1G 显存 |
 
@@ -49,18 +49,18 @@
                   ┌─────────▼─────┐  ┌─────▼─────────────┐
                   │ SQLite + FTS5 │  │  GPT_Sovits 服务   │
                   │ 词典/教材/进度 │  │ (Unix socket,      │
-                  └───────────────┘  │  conda plana 运行) │
+                  └───────────────┘  │  conda jp_learning) │
                                      └────────────────────┘
 ```
 
 **红线（全程遵守）**
 - **不改动任何其他项目的文件**：`~/developer/plana_chat` 等只读取、拷贝，不写入、不修改、不生成文件。
-- **不修改 conda `plana` 环境**：不 pip/conda 安装或升级任何包，只以其解释器运行 `GPT_Sovits/tts_server.py`。
+- **不修改 conda `plana` 环境**：项目现已建立独立 conda `jp_learning` 环境（克隆自 plana 后自行安装依赖），所有安装只发生在 `jp_learning` 中。
 - 所有新代码、配置、数据、日志都只写在 `/home/tzc/jp_learning` 内（共享的代理/模型等以拷贝方式引入）。
 
 **设计原则**
 1. **核心与通道分离**：学习逻辑只在后端实现一次；Web 和 Telegram 都是薄适配层。
-2. **TTS 独立进程**：只有它需要 torch，跑在 conda `plana`；其余代码跑在项目自己的 `.venv`（Python 3.12，无 torch）。两者通过 Unix socket 通信，协议沿用 plana_chat 的 `{text, out, lang}`。
+2. **TTS 独立进程**：只有它需要 torch，跑在 conda `jp_learning`（OCR 也用它）；其余代码跑在项目自己的 `.venv`（Python 3.12，无 torch）。两者通过 Unix socket 通信，协议沿用 plana_chat 的 `{text, out, lang}`。
 3. **资料只读**：`user_data/` 原样保留；抽取、清洗后的结构化数据写入 `ai_data/`，运行时索引写入 `data/`。
 4. **可离线、可降级**：LLM 默认 DeepSeek 云端，失败回退本地 Ollama（qwen2.5:14b / 7b）；TTS 全本地。
 
@@ -169,7 +169,7 @@ jp_learning/
 | 议题 | 决策 |
 |---|---|
 | 后端 | Python 3.12 `.venv` + FastAPI + SQLite（WAL）+ FTS5 |
-| 语音运行 | conda `plana` + `GPT_Sovits/tts_server.py`（Unix socket） |
+| 语音运行 | conda `jp_learning` + `GPT_Sovits/tts_server.py`（Unix socket） |
 | 推荐算法 | FSRS；不引入重型前端框架 |
 | LLM | DeepSeek API（主）+ Ollama qwen2.5（备）；测试用单独 key |
 | 词典 | 解析 MDX 入库（readmdict/mdict-utils），仅索引核心词典；4.1G 原始文件不动 |

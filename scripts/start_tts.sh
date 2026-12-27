@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# 启动 GPT_Sovits TTS 服务（conda plana 解释器；只读使用，不修改该环境）
+# 启动 GPT_Sovits TTS 服务（conda jp_learning 环境（本项目独立环境））
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PY="${TTS_PYTHON:-/home/tzc/miniconda3/envs/plana/bin/python}"
+PY="${TTS_PYTHON:-/home/tzc/miniconda3/envs/jp_learning/bin/python}"
 SOCK="${TTS_SOCK:-$ROOT/data/tts.sock}"
 
 mkdir -p "$ROOT/data"
