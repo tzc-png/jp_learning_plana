@@ -216,7 +216,7 @@ async function loadHome() {
 
   let s = { streak: 0, total_reviews: 0, correct_rate: 0, learning: 0, review: 0, relearning: 0 };
   try { s = await api("/api/progress/stats"); } catch {}
-  let t = { daily_new: 10, new_done: 0, review_due: 0 };
+  let t = { new_avail: 0, review_due: 0 };
   try { t = await api(`/api/study/today?level=${state.defaultLevel}`); } catch {}
 
   $("#home-stats").innerHTML = `
@@ -225,12 +225,11 @@ async function loadHome() {
     <div class="stat-card"><div class="num">${s.correct_rate ? s.correct_rate + "%" : "—"}</div><div class="lbl">复习正确率</div></div>
     <div class="stat-card"><div class="num">${(s.learning || 0) + (s.review || 0) + (s.relearning || 0)}</div><div class="lbl">学习中单词</div></div>`;
 
-  const newLeft = Math.max(0, (t.daily_new || 0) - (t.new_done || 0));
-  $("#btn-daily").textContent = `今日学习：新词 ${newLeft} · 复习 ${t.review_due || 0}`;
+  $("#btn-daily").textContent = `今日学习：新词 ${t.new_avail || 0} · 复习 ${t.review_due || 0}`;
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
-    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词闪卡", d: "看 + 听 + 翻面记词" },
+    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "认读单词：看词想读音和意思" },
     { tab: "quiz", icon: "?", cls: "sky", t: "选择测验", d: "词义・读音 4 选 1" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
     { tab: "particles", icon: "助", cls: "green", t: "助词填空", d: "は・が・を・に…选哪个" },
@@ -484,7 +483,7 @@ function completeLesson(slug) {
   touchStreak(); saveProg();
 }
 
-// ── 单词闪卡 ──────────────────────────────────────────────────────────────
+// ── 单词卡 ──────────────────────────────────────────────────────────────
 const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study" };
 
 async function postReview(cardId, rating) {
@@ -668,12 +667,13 @@ function renderQuizQuestion() {
       <div class="feedback hidden" id="q-fb"></div>
     </div>
   </div>`;
-  $$("#quiz-area .choice").forEach(btn => btn.addEventListener("click", () => {
+  $$("#quiz-area .choice").forEach(btn => btn.addEventListener("click", async () => {
     if (quizState.answered) return;
     quizState.answered = true;
     const chosen = Number(btn.dataset.i);
     const ok = chosen === q.answer;
     if (ok) quizState.correct++;
+    if (q.card_id) { try { await postReview(q.card_id, ok ? 3 : 1); } catch {} }
     recordAnswer(ok, ok ? null : { key: "quiz:" + q.word, title: q.word, detail: q.meaning_zh || "" });
     if (ok) addXp(5);
     $$("#quiz-area .choice").forEach((b, i) => {
@@ -709,7 +709,7 @@ function renderQuizResult() {
   $("#quiz-progress-text").textContent = "";
   $("#quiz-area").innerHTML = `<div class="result-card">
     <img src="${MASCOT(img)}" alt="">
-    <h3>${ratio >= 0.8 ? "漂亮！先生今天状态在线。" : ratio >= 0.5 ? "还行，再接再厉。" : "……普拉娜建议回去翻翻闪卡。"}</h3>
+    <h3>${ratio >= 0.8 ? "漂亮！先生今天状态在线。" : ratio >= 0.5 ? "还行，再接再厉。" : "……普拉娜建议回去翻翻单词卡。"}</h3>
     <p>答对 ${correct} / ${total} 题${quizState.daily ? "（每日挑战完成）" : ""}</p>
     <p>获得经验 +${correct * 5 + (quizState.daily ? 10 : 0)} XP</p>
     <div class="result-actions">
@@ -788,7 +788,7 @@ function renderDictation() {
   }
   const input = $("#dict-input");
   input.focus();
-  const check = (skip) => {
+  const check = async (skip) => {
     if (dictState.answered) return;
     dictState.answered = true;
     const val = normDictation(input.value);
@@ -796,6 +796,7 @@ function renderDictation() {
     const romaji = normDictation(it.romaji || "");
     const ok = !skip && val && (val === reading || (romaji && val === romaji));
     if (ok) dictState.correct++;
+    if (it.card_id) { try { await postReview(it.card_id, ok ? 3 : 1); } catch {} }
     recordAnswer(ok, ok ? null : { key: "dict:" + it.word, title: it.word, detail: `${it.reading} · ${it.meanings_zh || ""}` });
     if (ok) addXp(6);
     input.disabled = true;

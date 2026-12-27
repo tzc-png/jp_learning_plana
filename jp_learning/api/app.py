@@ -480,10 +480,16 @@ def quiz(level: str = "N5", count: int = 8):
                 "q": q, "choices": choices, "answer": choices.index(answer),
                 "audio": audio, "word": r["word"], "reading": r["reading"],
                 "meaning_zh": r["meanings_zh"], "pos_zh": r.get("pos_zh") or "",
-                "mode": mode,
+                "mode": mode, "vocab_id": r["id"],
             })
             used_words.add(r["word"])
             break
+    con2 = _db()
+    try:
+        for q in questions:
+            q["card_id"] = srs.get_or_create_card(con2, q.pop("vocab_id"))
+    finally:
+        con2.close()
     return {"level": level, "items": questions}
 
 
@@ -512,11 +518,17 @@ def dictation(level: str = "N5", count: int = 8):
     try:
         rows = _rows(
             con,
-            "SELECT word, reading, romaji, meanings_zh FROM vocab "
-            "WHERE level=? AND length(meanings_zh)>0 AND length(reading) BETWEEN 3 AND 8 "
-            "AND reading GLOB '*[ぁ-ん]*' GROUP BY reading ORDER BY RANDOM() LIMIT ?",
-            (level, count),
+            """SELECT v.id, v.word, v.reading, v.romaji, v.meanings_zh
+               FROM vocab v
+               WHERE v.level=? AND length(v.meanings_zh)>0 AND length(v.reading) BETWEEN 3 AND 8
+                 AND v.reading GLOB '*[ぁ-ん]*'
+                 AND v.id = (SELECT MIN(v2.id) FROM vocab v2 WHERE v2.reading=v.reading AND v2.level=?)
+               ORDER BY RANDOM() LIMIT ?""",
+            (level, level, count),
         )
+        for r in rows:
+            r["card_id"] = srs.get_or_create_card(con, r["id"])
+            r.pop("id", None)
     finally:
         con.close()
     return {"level": level, "items": rows}
@@ -595,19 +607,6 @@ def audio(text: str, voice: str = ""):
 
 # ── 学习引擎（SRS） ────────────────────────────────────────────────────────
 
-DAILY_NEW_DEFAULT = 10
-
-
-def _daily_new_target(con) -> int:
-    row = con.execute("SELECT value FROM meta WHERE key='daily_new_target'").fetchone()
-    return int(row["value"]) if row else DAILY_NEW_DEFAULT
-
-
-def _today_new_done(con) -> int:
-    row = con.execute("SELECT new_cards FROM daily_log WHERE date=?", (date.today().isoformat(),)).fetchone()
-    return row["new_cards"] if row else 0
-
-
 class ReviewReq(BaseModel):
     card_id: int
     rating: int  # 1=Again 2=Hard 3=Good 4=Easy
@@ -617,10 +616,13 @@ class ReviewReq(BaseModel):
 def study_today(level: str = "N5"):
     con = _db()
     try:
-        target = _daily_new_target(con)
-        new_done = _today_new_done(con)
         due = srs.stats(con)["due_today"]
-        return {"level": level, "daily_new": target, "new_done": new_done, "review_due": due}
+        new_avail = con.execute(
+            "SELECT COUNT(*) FROM vocab v WHERE v.level=? AND length(v.meanings_zh)>0 "
+            "AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)",
+            (level,),
+        ).fetchone()[0]
+        return {"level": level, "new_avail": new_avail, "review_due": due}
     finally:
         con.close()
 
@@ -630,10 +632,7 @@ def study_cards(mode: str = "review", level: str = "N5", limit: int = 20):
     con = _db()
     try:
         if mode == "new":
-            target = _daily_new_target(con)
-            new_done = _today_new_done(con)
-            n = max(0, min(limit, target - new_done))
-            items = srs.assign_new_cards(con, level=level, n=n) if n > 0 else []
+            items = srs.assign_new_cards(con, level=level, n=limit)
         else:
             items = srs.due_cards(con, level=level, limit=limit)
         return {"mode": mode, "level": level, "items": items}
