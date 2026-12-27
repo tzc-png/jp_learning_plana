@@ -303,7 +303,8 @@ async function ensureDailyStatus(level) {
 function isDailyDone(task) { return !!dailyDone[task]; }
 function renderDoneResult(areaSel, progressSel, type, level, again) {
   $(progressSel).textContent = "";
-  $(areaSel).innerHTML = `<div class="result-card">
+  const area = $(areaSel);
+  area.innerHTML = `<div class="result-card">
     <img src="${MASCOT("delighted")}" alt="">
     <h3>今日学习完成！</h3>
     <p>这一项今天已经完成。可以回顾今日内容，或再来一轮巩固。</p>
@@ -312,8 +313,8 @@ function renderDoneResult(areaSel, progressSel, type, level, again) {
       <button class="primary" id="done-again">再来一轮</button>
     </div>
   </div>`;
-  $("#done-review").onclick = () => openReview(type, level);
-  $("#done-again").onclick = again;
+  $("#done-review", area).onclick = () => openReview(type, level);
+  $("#done-again", area).onclick = again;
 }
 function renderHomeDaily(tasks) {
   const box = $("#home-daily");
