@@ -616,23 +616,19 @@ $("#word-level").addEventListener("click", (e) => {
   flash.level = lv;
   quizState.level = lv;
   applyVocabToolUI();
-  if (vocabTool === "quiz") startQuiz({ level: lv, count: 8, daily: false, mode: quizState.mode });
-  else { flash.items = []; loadFlash(true); }
+  if (vocabTool === "quiz") loadQuiz();
+  else loadFlash();
 });
 $("#word-sub").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   vocabSub = b.dataset.sub === "today" ? "today" : "free";
   applyVocabToolUI();
-  if (vocabTool === "quiz") {
-    startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
-  } else {
-    flash.items = [];
-    loadFlash(true);
-  }
+  if (vocabTool === "quiz") loadQuiz();
+  else loadFlash();
 });
 
-const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study" };
+const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study", cache: {} };
 
 async function postReview(cardId, rating) {
   await api("/api/study/review", {
@@ -642,8 +638,17 @@ async function postReview(cardId, rating) {
   });
 }
 
+function flashCacheKey() { return `${flash.mode}|${flash.level}`; }
 async function loadFlash(restart = false) {
-  if (!restart && flash.items.length) { return; }
+  const key = flashCacheKey();
+  if (restart) delete flash.cache[key];
+  const cached = flash.cache[key];
+  if (!restart && cached) {
+    flash.items = cached.items; flash.idx = cached.idx; flash.know = cached.know; flash.forgot = cached.forgot; flash.flipped = false;
+    applyVocabToolUI();
+    renderFlash();
+    return;
+  }
   applyVocabToolUI();
   $("#flash-area").innerHTML = `<div class="empty">正在加载……</div>`;
   let items;
@@ -656,11 +661,13 @@ async function loadFlash(restart = false) {
     items = data.items;
   }
   flash.items = items; flash.idx = 0; flash.know = 0; flash.forgot = 0; flash.flipped = false;
+  flash.cache[key] = { items, idx: 0, know: 0, forgot: 0 };
   renderFlash();
 }
 
 function renderFlash() {
   const area = $("#flash-area");
+  flash.cache[flashCacheKey()] = { items: flash.items, idx: flash.idx, know: flash.know, forgot: flash.forgot };
   const rvTotal = flash.items.filter(x => x.kind === "review").length;
   const rvDone = flash.items.slice(0, Math.min(flash.idx, flash.items.length)).filter(x => x.kind === "review").length;
   if (flash.mode === "study") markDailyProgress("vocab_review", rvDone, rvTotal);
@@ -754,21 +761,31 @@ function renderFlash() {
 }
 
 // ── 选择测验 ──────────────────────────────────────────────────────────────
-const quizState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, daily: false, mode: "today", answered: false, starting: false };
+const quizState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, daily: false, mode: "today", answered: false, starting: false, cache: {} };
+function quizCacheKey() { return `${quizState.mode}|${quizState.level}|${quizState.daily ? 1 : 0}`; }
 
-async function loadQuiz() {
-  if (quizState.items.length || quizState.starting) return;
-  await startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
+async function loadQuiz(force = false) {
+  if (quizState.starting) return;
+  applyVocabToolUI();
+  await startQuiz({ level: quizState.level, count: 8, daily: quizState.daily, mode: quizState.mode, fresh: force });
 }
 
-async function startQuiz({ level, count, daily, mode = "today" }) {
+async function startQuiz({ level, count, daily, mode = "today", fresh = false }) {
   quizState.starting = true;
   vocabTool = "quiz";
   quizState.level = level; quizState.daily = daily; quizState.mode = mode;
   vocabSub = mode === "today" ? "today" : "free";
   applyVocabToolUI();
+  const key = quizCacheKey();
+  if (fresh) delete quizState.cache[key];
+  if (!fresh && quizState.cache[key]) {
+    const c = quizState.cache[key];
+    quizState.items = c.items; quizState.idx = c.idx; quizState.correct = c.correct; quizState.answered = false;
+    quizState.starting = false;
+    if (quizState.idx >= quizState.items.length) renderQuizResult(); else renderQuizQuestion();
+    return;
+  }
   quizState.items = []; quizState.idx = 0; quizState.correct = 0; quizState.answered = false;
-  applyVocabToolUI();
   $("#quiz-area").innerHTML = `<div class="empty">正在出题……</div>`;
   try {
     const data = await api(`/api/quiz?level=${encodeURIComponent(level)}&count=${count}&mode=${encodeURIComponent(mode)}`);
@@ -791,11 +808,13 @@ async function startQuiz({ level, count, daily, mode = "today" }) {
     return;
   }
   quizState.starting = false;
+  quizState.cache[key] = { items: quizState.items, idx: 0, correct: 0 };
   renderQuizQuestion();
 }
 
 function renderQuizQuestion() {
   const area = $("#quiz-area");
+  quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.idx, correct: quizState.correct };
   if (quizState.idx >= quizState.items.length) { renderQuizResult(); return; }
   const q = quizState.items[quizState.idx];
   quizState.answered = false;
@@ -841,6 +860,7 @@ function renderQuizQuestion() {
 }
 
 function renderQuizResult() {
+  quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.items.length, correct: quizState.correct };
   const total = quizState.items.length;
   if (quizState.mode === "today" && !quizState.daily) markDaily("vocab_quiz", total, total);
   const correct = quizState.correct;
@@ -862,12 +882,13 @@ function renderQuizResult() {
       <button class="ghost" id="quiz-home">回小课堂</button>
     </div>
   </div>`;
-  $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.daily ? 3 : 8, daily: quizState.daily, mode: quizState.daily ? "random" : quizState.mode });
+  $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.daily ? 3 : 8, daily: quizState.daily, mode: quizState.daily ? "random" : quizState.mode, fresh: true });
   $("#quiz-home").onclick = () => switchTab("home");
 }
 
 // ── 听写 ──────────────────────────────────────────────────────────────────
-const dictState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, mode: "today", answered: false };
+const dictState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, mode: "today", answered: false, cache: {} };
+function dictCacheKey() { return `${dictState.mode}|${dictState.level}`; }
 
 function kataToHira(s) {
   return s.replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
@@ -876,12 +897,20 @@ function normDictation(s) {
   return kataToHira(String(s || "").trim().toLowerCase().replace(/[\s・。、,.]/g, ""));
 }
 async function loadDictation(restart = false) {
-  if (!restart && dictState.items.length) return;
   $$("#dict-level button").forEach(x => x.classList.toggle("active", x.dataset.level === dictState.level));
   $$("#dict-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === dictState.mode));
+  const key = dictCacheKey();
+  if (restart) delete dictState.cache[key];
+  const cached = dictState.cache[key];
+  if (!restart && cached) {
+    dictState.items = cached.items; dictState.idx = cached.idx; dictState.correct = cached.correct; dictState.answered = false;
+    renderDictation();
+    return;
+  }
   $("#dict-area").innerHTML = `<div class="empty">准备听写题目……</div>`;
   const data = await api(`/api/dictation?level=${dictState.level}&count=8&mode=${encodeURIComponent(dictState.mode)}`);
   dictState.items = data.items; dictState.idx = 0; dictState.correct = 0; dictState.answered = false;
+  if (dictState.items.length) dictState.cache[key] = { items: dictState.items, idx: 0, correct: 0 };
   renderDictation();
 }
 $("#dict-mode").addEventListener("click", (e) => {
@@ -889,18 +918,19 @@ $("#dict-mode").addEventListener("click", (e) => {
   if (!b) return;
   dictState.mode = b.dataset.mode;
   $$("#dict-mode button").forEach(x => x.classList.toggle("active", x === b));
-  loadDictation(true);
+  loadDictation();
 });
 $("#dict-level").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   dictState.level = b.dataset.level;
   $$("#dict-level button").forEach(x => x.classList.toggle("active", x === b));
-  loadDictation(true);
+  loadDictation();
 });
 
 function renderDictation() {
   const area = $("#dict-area");
+  if (dictState.items.length) dictState.cache[dictCacheKey()] = { items: dictState.items, idx: dictState.idx, correct: dictState.correct };
   if (!dictState.items.length) {
     if (dictState.mode === "today") markDaily("dictation");
     $("#dict-progress-text").textContent = "";
@@ -1646,8 +1676,8 @@ $("#entry-test-start").addEventListener("click", () => startEntryTest());
 
 // ── 语法（语法卡 + 语法测验） ─────────────────────────────────────────────
 const gramState = { tool: "card", sub: "today", level: state.defaultLevel };
-const gramCard = { items: [], idx: 0, known: 0, forgot: 0 };
-const gramQuiz = { items: [], idx: 0, correct: 0, answered: false };
+const gramCard = { items: [], idx: 0, known: 0, forgot: 0, cache: {} };
+const gramQuiz = { items: [], idx: 0, correct: 0, answered: false, cache: {} };
 
 function grammarSubLabels() {
   $$("#grammar-sub button").forEach((b, i) => {
@@ -1681,7 +1711,15 @@ $("#grammar-sub").addEventListener("click", (e) => {
   loadGrammarTab();
 });
 
-async function startGrammarCards() {
+async function startGrammarCards(force = false) {
+  const key = `${gramState.sub}|${gramState.level}`;
+  if (force) delete gramCard.cache[key];
+  const cached = gramCard.cache[key];
+  if (!force && cached) {
+    gramCard.items = cached.items; gramCard.idx = cached.idx; gramCard.known = cached.known; gramCard.forgot = cached.forgot;
+    renderGrammarCard();
+    return;
+  }
   gramCard.items = []; gramCard.idx = 0; gramCard.known = 0; gramCard.forgot = 0;
   $("#grammar-area").innerHTML = `<div class="empty">正在加载语法卡片……</div>`;
   $("#grammar-progress-text").textContent = "";
@@ -1699,11 +1737,13 @@ async function startGrammarCards() {
     $("#grammar-area").innerHTML = `<div class="empty">加载失败：${esc(errMsg(e))}</div>`;
     return;
   }
-  gramCard.items = items;
+  gramCard.items = items; gramCard.idx = 0; gramCard.known = 0; gramCard.forgot = 0;
+  if (items.length) gramCard.cache[key] = { items, idx: 0, known: 0, forgot: 0 };
   renderGrammarCard();
 }
 function renderGrammarCard() {
   const area = $("#grammar-area");
+  if (gramCard.items.length) gramCard.cache[`${gramState.sub}|${gramState.level}`] = { items: gramCard.items, idx: gramCard.idx, known: gramCard.known, forgot: gramCard.forgot };
   const rvTotal = gramCard.items.filter(x => x.kind === "review").length;
   const rvDone = gramCard.items.slice(0, Math.min(gramCard.idx, gramCard.items.length)).filter(x => x.kind === "review").length;
   if (gramState.sub === "today") markDailyProgress("grammar_review", rvDone, rvTotal);
@@ -1720,7 +1760,7 @@ function renderGrammarCard() {
         <p>${gramState.sub === "today" ? "语法新卡学完、复习也做完了。" : "换一个等级试试。"}</p>
         <div class="result-actions"><button class="primary" id="gram-card-again">换一组</button></div>
       </div>`;
-      $("#gram-card-again").onclick = () => loadGrammarTab();
+      $("#gram-card-again").onclick = () => startGrammarCards(true);
       return;
     }
     const acc = Math.round((gramCard.known / gramCard.items.length) * 100);
@@ -1733,8 +1773,8 @@ function renderGrammarCard() {
         <button class="ghost" id="gram-card-quiz">去语法测验</button>
       </div>
     </div>`;
-    $("#gram-card-again").onclick = () => loadGrammarTab();
-    $("#gram-card-quiz").onclick = () => { gramState.tool = "quiz"; gramState.sub = "today"; loadGrammarTab(); };
+    $("#gram-card-again").onclick = () => startGrammarCards(true);
+    $("#gram-card-quiz").onclick = () => { gramState.tool = "quiz"; loadGrammarTab(); };
     return;
   }
   const g = gramCard.items[gramCard.idx];
@@ -1795,7 +1835,15 @@ function renderGrammarCard() {
   });
 }
 
-async function startGrammarQuiz() {
+async function startGrammarQuiz(force = false) {
+  const key = `${gramState.sub}|${gramState.level}`;
+  if (force) delete gramQuiz.cache[key];
+  if (!force && gramQuiz.cache[key]) {
+    const c = gramQuiz.cache[key];
+    gramQuiz.items = c.items; gramQuiz.idx = c.idx; gramQuiz.correct = c.correct; gramQuiz.answered = false;
+    if (gramQuiz.idx >= gramQuiz.items.length) renderGrammarQuizResult(); else renderGrammarQuiz();
+    return;
+  }
   gramQuiz.items = []; gramQuiz.idx = 0; gramQuiz.correct = 0; gramQuiz.answered = false;
   $("#grammar-area").innerHTML = `<div class="empty">正在出题……</div>`;
   $("#grammar-progress-text").textContent = "";
@@ -1808,6 +1856,7 @@ async function startGrammarQuiz() {
     return;
   }
   gramQuiz.items = data.items || [];
+  if (gramQuiz.items.length) gramQuiz.cache[key] = { items: gramQuiz.items, idx: 0, correct: 0 };
   if (!gramQuiz.items.length) {
     if (gramState.sub === "today") markDaily("grammar_quiz", 0, 0);
     $("#grammar-area").innerHTML = gramState.sub === "today"
@@ -1820,6 +1869,7 @@ async function startGrammarQuiz() {
 }
 function renderGrammarQuiz() {
   const area = $("#grammar-area");
+  if (gramQuiz.items.length) gramQuiz.cache[`${gramState.sub}|${gramState.level}`] = { items: gramQuiz.items, idx: gramQuiz.idx, correct: gramQuiz.correct };
   if (gramQuiz.idx >= gramQuiz.items.length) { renderGrammarQuizResult(); return; }
   const q = gramQuiz.items[gramQuiz.idx];
   gramQuiz.answered = false;
@@ -1862,6 +1912,7 @@ function renderGrammarQuiz() {
   }));
 }
 function renderGrammarQuizResult() {
+  if (gramQuiz.items.length) gramQuiz.cache[`${gramState.sub}|${gramState.level}`] = { items: gramQuiz.items, idx: gramQuiz.items.length, correct: gramQuiz.correct };
   const total = gramQuiz.items.length;
   if (gramState.sub === "today") markDaily("grammar_quiz", total, total);
   const ratio = total ? gramQuiz.correct / total : 0;
@@ -1875,8 +1926,8 @@ function renderGrammarQuizResult() {
       <button class="ghost" id="gq-cards">去语法卡</button>
     </div>
   </div>`;
-  $("#gq-again").onclick = () => loadGrammarTab();
-  $("#gq-cards").onclick = () => { gramState.tool = "card"; gramState.sub = "today"; loadGrammarTab(); };
+  $("#gq-again").onclick = () => startGrammarQuiz(true);
+  $("#gq-cards").onclick = () => { gramState.tool = "card"; loadGrammarTab(); };
 }
 
 // ── 设置页 ─────────────────────────────────────────────────────────────────
@@ -1915,6 +1966,7 @@ async function loadSettings() {
         await api("/api/study/reset", { method: "POST" });
         localStorage.removeItem(PKEY);
         prog = loadProg();
+        flash.cache = {}; quizState.cache = {}; dictState.cache = {}; gramCard.cache = {}; gramQuiz.cache = {};
         saveProg();
         renderMistakes();
         renderChips();
