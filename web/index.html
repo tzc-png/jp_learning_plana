@@ -23,7 +23,7 @@
     <button data-tab="flashcard">单词卡</button>
     <button data-tab="quiz">测验</button>
     <button data-tab="dictation">听写</button>
-    <button data-tab="particles">助词</button>
+    <button data-tab="grammar">语法</button>
     <button data-tab="kana">五十音</button>
     <button data-tab="library">资料库</button>
     <button data-tab="speak">朗读</button>
@@ -129,6 +129,13 @@
       <h2>学习阶段</h2>
       <p class="hint">从 N5 到 N1 共五个阶段。学满本阶段要求的单词数即可参加晋级考核（综合卷：文字・語彙 10 题 + 文法 8 题 + 読解 4 题，正确率 80% 通过），通过后解锁下一阶段。</p>
     </div>
+    <div class="entry-test-card" id="entry-test-card">
+      <div>
+        <strong>入门测试</strong>
+        <span class="hint">五十音～初级语法（40 道选择题 + 10 道翻译题，附详解）</span>
+      </div>
+      <button id="entry-test-start" class="primary small">开始入门测试</button>
+    </div>
     <div id="stage-list" class="stage-list"></div>
     <div id="stage-exam" class="hidden"></div>
   </section>
@@ -197,21 +204,29 @@
     <div id="dict-area"></div>
   </section>
 
-  <!-- 助词填空 -->
-  <section id="view-particles" class="view">
+  <!-- 语法 -->
+  <section id="view-grammar" class="view">
     <div class="toolbar">
-      <div class="seg" id="particle-level">
+      <div class="seg" id="grammar-tool">
+        <button data-tool="card" class="active">语法卡</button>
+        <button data-tool="quiz">语法测验</button>
+      </div>
+      <div class="seg" id="grammar-level">
         <button data-level="N5" class="active">N5</button>
         <button data-level="N4">N4</button>
         <button data-level="N3">N3</button>
         <button data-level="N2">N2</button>
         <button data-level="N1">N1</button>
       </div>
-      <span class="hint" id="particle-progress-text"></span>
+      <div class="seg" id="grammar-sub">
+        <button data-sub="today" class="active">今日学习</button>
+        <button data-sub="free">自由练习</button>
+      </div>
+      <span class="hint" id="grammar-progress-text"></span>
       <span class="spacer"></span>
-      <button id="particle-restart" class="ghost small">换一组</button>
+      <button id="grammar-restart" class="ghost small">换一组</button>
     </div>
-    <div id="particle-area"></div>
+    <div id="grammar-area"></div>
   </section>
 
   <!-- 五十音 -->
@@ -232,6 +247,7 @@
       <div class="seg" id="lib-tabs">
         <button data-lib="vocab" class="active">单词表</button>
         <button data-lib="grammar">语法</button>
+        <button data-lib="textbook">课本</button>
         <button data-lib="dict">词典</button>
         <button data-lib="phrases">口语</button>
       </div>
@@ -266,6 +282,14 @@
         <span id="grammar-count" class="hint"></span>
       </div>
       <div id="grammar-list" class="card-list"></div>
+    </div>
+
+    <div id="lib-textbook" class="lib-pane">
+      <div class="toolbar">
+        <div class="seg" id="textbook-book"></div>
+        <span class="hint" id="textbook-count"></span>
+      </div>
+      <div id="textbook-lesson" class="card-list"></div>
     </div>
 
     <div id="lib-dict" class="lib-pane">
@@ -344,6 +368,17 @@
           <div class="settings-inline">
             <input type="number" id="settings-daily-new" min="1" max="50" step="1">
             <button id="settings-daily-new-save" class="ghost small">保存</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>每日新语法上限</strong>
+            <span class="hint">每个等级每天最多引入多少个新语法点（1–30，默认 5）</span>
+          </div>
+          <div class="settings-inline">
+            <input type="number" id="settings-daily-grammar" min="1" max="30" step="1">
+            <button id="settings-daily-grammar-save" class="ghost small">保存</button>
           </div>
         </div>
 

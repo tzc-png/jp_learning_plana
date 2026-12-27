@@ -491,6 +491,30 @@ button.primary.small { padding: 5px 12px; font-size: 13px; }
 .stage-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--pink), var(--purple)); }
 .stage-meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
 .stage-meta button { margin-left: auto; }
+.stage-bar.gram i { background: linear-gradient(90deg, var(--sky), var(--purple)); }
+.entry-test-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  max-width: 760px; margin: 0 auto 12px; padding: 12px 16px;
+  background: var(--sun-soft); border: 1px solid var(--line); border-radius: var(--radius);
+}
+.entry-test-card .hint { display: block; }
+.entry-trans-wrap { text-align: left; margin-top: 14px; max-height: 45vh; overflow-y: auto; }
+.entry-trans-wrap h4 { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
+.entry-trans { background: var(--bg); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; font-size: 14px; }
+.entry-trans .q { font-weight: 600; }
+.entry-trans .a { color: var(--muted); margin-top: 2px; }
+.gram-front-ex { margin-top: 12px; font-size: 16px; line-height: 1.9; color: var(--ink); }
+.gram-formation { margin-top: 8px; font-size: 14px; color: var(--purple); }
+.gram-expl { margin-top: 8px; font-size: 14px; line-height: 1.8; }
+.flash-back .ex { text-align: left; }
+.gram-notes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.gram-notes img { height: 64px; border-radius: 10px; border: 1px solid var(--line); object-fit: cover; }
+.tb-lesson { cursor: pointer; }
+.tb-lesson .tb-content { display: none; }
+.tb-lesson.open .tb-content { display: block; cursor: default; margin-top: 10px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.tb-lesson.open .card-head .hint { display: none; }
+.tb-lesson .lesson-vocab .word { font-size: 16px; }
+.tb-lesson .lesson-vocab .reading { margin-right: 4px; }
 .exam-passage {
   background: var(--bg); border: 1px solid var(--line); border-radius: 14px;
   padding: 12px 14px; margin-bottom: 12px; font-size: 15px; line-height: 1.9;

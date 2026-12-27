@@ -192,6 +192,49 @@ CREATE TABLE IF NOT EXISTS exam_question (
 );
 CREATE INDEX IF NOT EXISTS idx_exam_level ON exam_question(level, section);
 
+CREATE TABLE IF NOT EXISTS textbook_lesson (
+    id INTEGER PRIMARY KEY,
+    book TEXT NOT NULL,                 -- chu1 / chu2 / zhong1 / zhong2 / gao1 / gao2
+    book_title TEXT NOT NULL,
+    level TEXT NOT NULL,
+    lesson_no INTEGER NOT NULL,
+    title TEXT,
+    start_page INTEGER,
+    end_page INTEGER,
+    content TEXT,                       -- JSON: key_sentences / vocab / grammar / dialogue
+    UNIQUE(book, lesson_no)
+);
+
+CREATE TABLE IF NOT EXISTS entry_question (
+    id INTEGER PRIMARY KEY,
+    ord INTEGER NOT NULL,
+    section TEXT NOT NULL,
+    section_label TEXT NOT NULL,
+    kind TEXT NOT NULL,                 -- choice / translate
+    prompt TEXT NOT NULL,
+    choices TEXT,                       -- JSON 数组（choice 题）
+    answer INTEGER,                     -- 正确选项下标（choice 题）
+    answer_text TEXT,                   -- 参考答案（translate 题）
+    explanation TEXT
+);
+
+CREATE TABLE IF NOT EXISTS user_state (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS lesson_progress (
+    slug TEXT PRIMARY KEY,
+    done_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS mistake (
+    key TEXT PRIMARY KEY,
+    title TEXT,
+    detail TEXT,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -216,7 +259,16 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
         has_exam = con.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='exam_question'"
         ).fetchone()
-        if not has_stage or not has_exam:
+        has_progress = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lesson_progress'"
+        ).fetchone()
+        has_entry = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='entry_question'"
+        ).fetchone()
+        has_textbook = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='textbook_lesson'"
+        ).fetchone()
+        if not has_stage or not has_exam or not has_progress or not has_entry or not has_textbook:
             con.executescript(SCHEMA)
             con.commit()
     except sqlite3.Error:

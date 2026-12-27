@@ -25,6 +25,11 @@
 - 入库：`exam_question` 表（`scripts/import_exam.py`），覆盖 N5–N1 的 文字・語彙 / 文法 / 読解 题目
 - 版权：试题版权归 **JEES / 日本国际交流基金会** 所有，官方未授权公开再分发；**仅限个人本地学习使用**，不提交 git、不对外发布。如权利人要求会立即删除。
 
+### 《新日本语教程》与文法精讲（user_data/hero3046）
+- `user_data/hero3046/主教材《新日本语教程》+《超好笑我是日语学习书》/`：6 册扫描版（初1 N5 / 初2 N4 / 中1 N3 / 中2 N2 / 高1+高2 N1）→ 经 `scripts/ocr_textbook.py` OCR 到 `processed/textbook_ocr/`（不入 git），再用 `scripts/import_textbook.py` 结构化为 `textbook_lesson` 表；原文/音频仅个人学习，不对外分发。
+- `user_data/hero3046/文法精讲/`：教学语法精讲图 → `scripts/import_grammar_notes.py` 按语法点匹配后复制到 `web/assets/grammar_notes/`（不入 git）。
+- `入门班结课测试.doc` + 解答 → `entry_question` 表（`scripts/import_entry_test.py`）。
+
 ### 本地资料（user_data，只读未修改）
 - `user_data/data/词典/`：MOJi辞書、新時代日漢辭典、日汉双解词典 → 已索引到 `data/jp.db` 的 `dict_entry`（仅个人本地查询，不分发）。
 - `user_data/data/日语日常经典对话（推荐）.pdf` → 62 条口语句 → `phrase` 表。

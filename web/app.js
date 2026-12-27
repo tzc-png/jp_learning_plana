@@ -93,15 +93,45 @@ document.addEventListener("click", (e) => {
   if (btn) { e.stopPropagation(); speak(btn.dataset.speak, btn, btn.dataset.voice || ""); }
 });
 
-// ── 学习进度（localStorage） ──────────────────────────────────────────────
+// ── 学习进度（服务端持久化 + localStorage 缓存） ───────────────────────────
 const PKEY = "jp_progress_v2";
 const DEF_PROG = { xp: 0, streak: 0, lastDate: "", lessons: {}, dailyDate: "", dailyDone: false, mistakes: [], answered: 0, correct: 0 };
 let prog = loadProg();
 function loadProg() {
-  try { return { ...DEF_PROG, ...JSON.parse(localStorage.getItem(PKEY) || "{}") }; }
-  catch { return { ...DEF_PROG }; }
+  try {
+    const p = { ...DEF_PROG, ...JSON.parse(localStorage.getItem(PKEY) || "{}") };
+    if (!p.lessons || typeof p.lessons !== "object") p.lessons = {};
+    if (!Array.isArray(p.mistakes)) p.mistakes = [];
+    return p;
+  } catch { return { ...DEF_PROG, lessons: {}, mistakes: [] }; }
 }
 function saveProg() { localStorage.setItem(PKEY, JSON.stringify(prog)); renderChips(); }
+async function postProgress(path, body) {
+  try {
+    const r = await api(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      keepalive: true,
+    });
+    return r;
+  } catch { return null; }
+}
+async function syncProgress() {
+  let server = null;
+  try { server = await api("/api/progress"); } catch { return; }
+  const serverEmpty = !(server.xp || server.answered || Object.keys(server.lessons || {}).length || (server.mistakes || []).length);
+  const local = (() => { try { return JSON.parse(localStorage.getItem(PKEY) || "null"); } catch { return null; } })();
+  const localHasData = !!(local && (local.xp || local.answered || Object.keys(local.lessons || {}).length || (local.mistakes || []).length));
+  if (serverEmpty && localHasData) {
+    const imported = await postProgress("/api/progress/import", { data: local });
+    if (imported) server = imported;
+  }
+  prog = { ...DEF_PROG, ...server, lessons: server.lessons || {}, mistakes: server.mistakes || [] };
+  localStorage.setItem(PKEY, JSON.stringify(prog));
+  renderChips();
+  renderMistakes();
+}
 function todayStr() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -117,13 +147,25 @@ function touchStreak() {
   prog.lastDate = today;
   saveProg();
 }
-function addXp(n) { prog.xp = (prog.xp || 0) + n; saveProg(); }
+function addXp(n) {
+  prog.xp = (prog.xp || 0) + n;
+  saveProg();
+  postProgress("/api/progress/xp", { delta: n });
+}
 function recordAnswer(ok, mistake) {
   prog.answered = (prog.answered || 0) + 1;
   if (ok) prog.correct = (prog.correct || 0) + 1;
   else if (mistake) addMistake(mistake);
   touchStreak();
   saveProg();
+  postProgress("/api/progress/answer", { ok: !!ok, mistake: (!ok && mistake) ? mistake : null }).then(r => {
+    if (r && typeof r.streak === "number") {
+      prog.streak = r.streak;
+      if (r.lastDate) prog.lastDate = r.lastDate;
+      renderChips();
+      localStorage.setItem(PKEY, JSON.stringify(prog));
+    }
+  });
 }
 function addMistake(m) {
   if (!m || !m.key) return;
@@ -164,8 +206,8 @@ async function initVoices() {
 // ── 标签切换 ──────────────────────────────────────────────────────────────
 const loaders = {
   home: loadHome, lessons: loadLessons, flashcard: loadFlash, quiz: loadQuiz,
-  dictation: loadDictation, particles: loadParticles, kana: loadKana, library: loadLibrary, speak: loadSpeak,
-  settings: loadSettings, chat: loadChat, stages: loadStages,
+  dictation: loadDictation, particles: loadParticles, grammar: loadGrammarTab, kana: loadKana,
+  library: loadLibrary, speak: loadSpeak, settings: loadSettings, chat: loadChat, stages: loadStages,
 };
 function switchTab(name) {
   $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
@@ -202,13 +244,16 @@ function renderMistakes() {
       <span>${esc(m.detail || "")}</span>
       <button class="rm" title="移除" data-rm="${i}">&times;</button>
     </div>`).join("");
-  $$("#mistake-list .rm").forEach(b => b.addEventListener("click", () => {
+  $$("#mistake-list .rm").forEach(b => b.addEventListener("click", async () => {
+    const m = prog.mistakes[Number(b.dataset.rm)];
     prog.mistakes.splice(Number(b.dataset.rm), 1);
     saveProg(); renderMistakes();
+    if (m && m.key) { try { await api(`/api/progress/mistake?key=${encodeURIComponent(m.key)}`, { method: "DELETE" }); } catch {} }
   }));
 }
-$("#clear-mistakes").addEventListener("click", () => {
+$("#clear-mistakes").addEventListener("click", async () => {
   prog.mistakes = []; saveProg(); renderMistakes();
+  try { await api("/api/progress/mistakes/clear", { method: "POST" }); } catch {}
 });
 
 async function loadHome() {
@@ -221,20 +266,21 @@ async function loadHome() {
   try { totalLessons = (await api("/api/lessons")).length || 8; } catch {}
   const doneLessons = Object.keys(prog.lessons || {}).length;
 
-  let s = { streak: 0, total_reviews: 0, correct_rate: 0, learning: 0, review: 0, relearning: 0 };
+  let s = { streak: 0, total_reviews: 0, correct_rate: 0, learning: 0, review: 0, relearning: 0, grammar_learning: 0, grammar_review: 0, grammar_relearning: 0 };
   try { s = await api("/api/progress/stats"); } catch {}
-  let t = { new_today: 0, daily_new: 10, new_pool: 0, review_due: 0 };
+  let t = { new_today: 0, daily_new: 10, new_pool: 0, review_due: 0, grammar_today: 0, grammar_daily_new: 5, grammar_review_due: 0, grammar_pool: 0 };
   try { t = await api(`/api/study/today?level=${state.defaultLevel}`); } catch {}
 
   $("#home-stats").innerHTML = `
     <div class="stat-card"><div class="num">${s.streak || 0} 天</div><div class="lbl">连续打卡</div></div>
     <div class="stat-card"><div class="num">${s.total_reviews || 0}</div><div class="lbl">累计复习</div></div>
     <div class="stat-card"><div class="num">${s.correct_rate ? s.correct_rate + "%" : "—"}</div><div class="lbl">复习正确率</div></div>
-    <div class="stat-card"><div class="num">${(s.learning || 0) + (s.review || 0) + (s.relearning || 0)}</div><div class="lbl">学习中单词</div></div>`;
+    <div class="stat-card"><div class="num">${(s.learning || 0) + (s.review || 0) + (s.relearning || 0)}</div><div class="lbl">学习中单词</div></div>
+    <div class="stat-card"><div class="num">${(s.grammar_learning || 0) + (s.grammar_review || 0) + (s.grammar_relearning || 0)}</div><div class="lbl">学习中语法</div></div>`;
 
   const btnDaily = $("#btn-daily");
-  btnDaily.textContent = `今日学习：新词 ${t.new_today || 0}/${t.daily_new || 10} · 复习 ${t.review_due || 0}`;
-  btnDaily.title = `${state.defaultLevel} 还有 ${t.new_pool || 0} 个没学的新词，每天最多学 ${t.daily_new || 10} 个`;
+  btnDaily.textContent = `今日学习：单词 ${t.new_today || 0}/${t.daily_new || 10} · 语法 ${t.grammar_today || 0}/${t.grammar_daily_new || 5} · 复习 ${(t.review_due || 0) + (t.grammar_review_due || 0)}`;
+  btnDaily.title = `${state.defaultLevel} 还有 ${t.new_pool || 0} 个新词、${t.grammar_pool || 0} 个新语法可学`;
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
@@ -243,7 +289,7 @@ async function loadHome() {
     { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "认读单词：看词想读音和意思" },
     { tab: "quiz", icon: "?", cls: "sky", t: "选择测验", d: "词义・读音 4 选 1" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
-    { tab: "particles", icon: "助", cls: "green", t: "助词填空", d: "は・が・を・に…选哪个" },
+    { tab: "grammar", icon: "法", cls: "green", t: "语法", d: "语法卡 + 语法选择测验" },
     { tab: "kana", icon: "あ", cls: "pink", t: "五十音图", d: "平假名 / 片假名对照" },
     { tab: "library", icon: "典", cls: "purple", t: "资料库", d: "单词表・语法・词典・口语" },
     { tab: "speak", icon: "声", cls: "sky", t: "朗读测试", d: "角色音色读日语" },
@@ -490,6 +536,7 @@ function completeLesson(slug) {
   prog.lessons[slug] = true;
   if (!wasDone) addXp(15);
   touchStreak(); saveProg();
+  postProgress("/api/progress/lesson", { slug });
 }
 
 // ── 单词卡 ──────────────────────────────────────────────────────────────
@@ -732,6 +779,7 @@ function renderQuizResult() {
   if (quizState.daily) {
     prog.dailyDate = todayStr(); prog.dailyDone = true; saveProg();
     addXp(10);
+    postProgress("/api/progress/daily", { done: true });
   }
   $("#quiz-progress-text").textContent = "";
   $("#quiz-area").innerHTML = `<div class="result-card">
@@ -872,7 +920,7 @@ async function loadParticles(restart = false) {
   partState.items = data.items || []; partState.idx = 0; partState.correct = 0; partState.answered = false;
   renderParticle();
 }
-$("#particle-level").addEventListener("click", (e) => {
+$("#particle-level")?.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   partState.level = b.dataset.level;
@@ -880,7 +928,7 @@ $("#particle-level").addEventListener("click", (e) => {
   partState.items = [];
   loadParticles(true);
 });
-$("#particle-restart").addEventListener("click", () => loadParticles(true));
+$("#particle-restart")?.addEventListener("click", () => loadParticles(true));
 
 function renderParticle() {
   const area = $("#particle-area");
@@ -961,7 +1009,7 @@ $("#kana-script").addEventListener("click", (e) => {
 });
 
 // ── 资料库（单词表 / 语法 / 词典 / 口语） ──────────────────────────────────
-const libLoaders = { vocab: loadVocab, grammar: loadGrammar, dict: () => {}, phrases: loadPhrases };
+const libLoaders = { vocab: loadVocab, grammar: loadGrammar, textbook: loadTextbook, dict: () => {}, phrases: loadPhrases };
 let libBound = false;
 function loadLibrary() {
   if (state.libLoaded) {
@@ -1069,6 +1117,7 @@ async function loadGrammar() {
       ${g.formation ? `<div class="grammar-formation">接续：${esc(g.formation)}</div>` : ""}
       ${g.explanation_zh ? `<div class="grammar-expl">${esc(g.explanation_zh)}</div>` : ""}
       ${exHtml ? `<div class="examples" style="display:block">${exHtml}</div>` : ""}
+      ${(g.notes || []).length ? `<div class="gram-notes">${g.notes.map(n => `<a href="/static/assets/grammar_notes/${encodeURIComponent(n.file)}" target="_blank" title="${esc(n.title)}"><img src="/static/assets/grammar_notes/${encodeURIComponent(n.file)}" alt="${esc(n.title)}" loading="lazy"></a>`).join("")}</div>` : ""}
     </div>`;
   }).join("");
 }
@@ -1086,6 +1135,81 @@ $("#grammar-search").addEventListener("input", (e) => {
 });
 
 const SOURCE_LABELS = { moji: "MOJi辞書", shindai: "新時代日漢辭典", rihankan: "日汉双解词典" };
+
+// ── 课本（《新日本语教程》） ────────────────────────────────────────────────
+const tbState = { books: [], book: localStorage.getItem("jp_tb_book") || "", loaded: false };
+async function loadTextbook() {
+  if (tbState.loaded) {
+    renderTextbookBooks();
+    if (tbState.book) loadTextbookLessons(tbState.book);
+    return;
+  }
+  tbState.loaded = true;
+  $("#textbook-book").innerHTML = `<span class="hint">正在读取课本目录……</span>`;
+  let data;
+  try { data = await api("/api/textbook/books"); }
+  catch (e) { $("#textbook-book").innerHTML = `<span class="hint">读取失败：${esc(errMsg(e))}</span>`; return; }
+  tbState.books = data.books || [];
+  if (!tbState.books.length) {
+    $("#textbook-book").innerHTML = "";
+    $("#textbook-count").textContent = "";
+    $("#textbook-lesson").innerHTML = `<div class="empty">课本还在整理中（OCR 进行中）</div>`;
+    return;
+  }
+  if (!tbState.books.some(b => b.book === tbState.book)) tbState.book = tbState.books[0].book;
+  renderTextbookBooks();
+  loadTextbookLessons(tbState.book);
+}
+function renderTextbookBooks() {
+  $("#textbook-book").innerHTML = tbState.books.map(b =>
+    `<button data-book="${b.book}" class="${b.book === tbState.book ? "active" : ""}">${esc(b.level)} ${esc(b.title.replace("新日本语教程 ", ""))}</button>`).join("");
+  $$("#textbook-book button").forEach(btn => btn.addEventListener("click", () => {
+    tbState.book = btn.dataset.book;
+    localStorage.setItem("jp_tb_book", tbState.book);
+    renderTextbookBooks();
+    loadTextbookLessons(tbState.book);
+  }));
+}
+async function loadTextbookLessons(book) {
+  const b = tbState.books.find(x => x.book === book);
+  if (!b) return;
+  $("#textbook-count").textContent = `共 ${b.lessons.length} 课`;
+  $("#textbook-lesson").innerHTML = b.lessons.map(l => `
+    <div class="card tb-lesson" data-no="${l.lesson_no}">
+      <div class="card-head">
+        <span class="lesson-no">第 ${l.lesson_no} 課</span>
+        <span class="jp" style="font-size:16px;font-weight:700">${esc(l.title || "（未整理）")}</span>
+        <span class="hint" style="margin-left:auto">${l.has_content ? "点击查看" : "整理中"}</span>
+      </div>
+      <div class="tb-content"></div>
+    </div>`).join("");
+  $$("#textbook-lesson .tb-lesson").forEach(card => card.addEventListener("click", async () => {
+    const no = card.dataset.no;
+    const box = card.querySelector(".tb-content");
+    if (card.classList.contains("open")) { card.classList.remove("open"); box.innerHTML = ""; return; }
+    if (!box.innerHTML) {
+      box.innerHTML = `<div class="empty">加载中……</div>`;
+      try {
+        const d = await api(`/api/textbook/lesson?book=${encodeURIComponent(book)}&no=${no}`);
+        box.innerHTML = renderTextbookLesson(d);
+      } catch (e) { box.innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; card.classList.add("open"); return; }
+    }
+    card.classList.add("open");
+  }));
+}
+function renderTextbookLesson(d) {
+  const c = d.content || {};
+  const ks = (c.key_sentences || []).map(x => `<div class="example"><div class="ex-main"><div class="ex-ja jp">${esc(x.ja || "")}</div>${x.zh ? `<div class="ex-zh">${esc(x.zh)}</div>` : ""}</div>${audioBtn(x.ja || "")}</div>`).join("");
+  const gr = (c.grammar || []).map(g => `<div class="grammar-point"><div class="gp-head"><span class="gp-title jp">${esc(g.pattern || "")}</span></div>${g.explanation ? `<div class="gp-expl">${esc(g.explanation)}</div>` : ""}${(g.examples || []).map(e => `<div class="example"><div class="ex-main"><div class="ex-ja jp">${esc(e.ja || "")}</div>${e.zh ? `<div class="ex-zh">${esc(e.zh)}</div>` : ""}</div>${audioBtn(e.ja || "")}</div>`).join("")}</div>`).join("");
+  const vo = (c.vocab || []).map(v => `<div class="lesson-vocab"><span class="word jp">${esc(v.word || "")}</span> <span class="reading jp">${esc(v.reading || "")}</span> ${v.pos ? `<span class="pos-tag">${esc(v.pos)}</span>` : ""} <span>${esc(v.meaning || "")}</span> ${audioBtn(v.word || "")}</div>`).join("");
+  const dg = (c.dialogue || []).map(x => `<div class="d-line"><div class="d-bubble"><div class="d-speaker">${esc(x.speaker || "")}</div><div class="ja">${esc(x.ja || "")} ${audioBtn(x.ja || "")}</div>${x.zh ? `<div class="ex-zh">${esc(x.zh)}</div>` : ""}</div></div>`).join("");
+  return `
+    ${ks ? `<div class="lesson-section"><h4>基本句型</h4>${ks}</div>` : ""}
+    ${gr ? `<div class="lesson-section"><h4>句型・语法</h4>${gr}</div>` : ""}
+    ${vo ? `<div class="lesson-section"><h4>生词（${(c.vocab || []).length}）</h4><div class="lesson-vocab-grid">${vo}</div></div>` : ""}
+    ${dg ? `<div class="lesson-section"><h4>会话</h4><div class="dialogue">${dg}</div></div>` : ""}
+  `;
+}
 async function doDictSearch() {
   const q = $("#dict-search").value.trim();
   if (!q) { $("#dict-result").innerHTML = ""; return; }
@@ -1290,12 +1414,13 @@ async function sendChat() {
 }
 
 // ── 学习阶段 ──────────────────────────────────────────────────────────────
-const stageState = { exam: null };
+const stageState = { exam: null, entryTranslations: [] };
 
 async function loadStages() {
   if (stageState.exam) return;
   $("#stage-exam").classList.add("hidden");
   $("#stage-list").classList.remove("hidden");
+  $("#entry-test-card").classList.remove("hidden");
   $("#stage-list").innerHTML = `<div class="empty">正在读取阶段进度……</div>`;
   let data;
   try { data = await api("/api/stages"); }
@@ -1304,7 +1429,9 @@ async function loadStages() {
 }
 function renderStages(list) {
   $("#stage-list").innerHTML = list.map(st => {
-    const pct = Math.min(100, Math.round(st.words_learned / st.words * 100));
+    const pctW = Math.min(100, Math.round(st.words_learned / st.words * 100));
+    const gReq = st.grammar || 0;
+    const pctG = gReq ? Math.min(100, Math.round((st.grammar_learned || 0) / gReq * 100)) : 100;
     let status, btn;
     if (st.passed) {
       status = `<span class="stage-badge passed">已通过${st.score != null ? " · " + st.score + "%" : ""}</span>`;
@@ -1313,7 +1440,12 @@ function renderStages(list) {
       status = `<span class="stage-badge locked">未解锁</span>`;
       btn = `<button class="ghost small" disabled>先通过上一阶段</button>`;
     } else if (!st.exam_ready) {
-      status = `<span class="stage-badge locked">还需学 ${st.words - st.words_learned} 词</span>`;
+      const lackW = Math.max(0, st.words - st.words_learned);
+      const lackG = Math.max(0, gReq - (st.grammar_learned || 0));
+      const parts = [];
+      if (lackW) parts.push(`还需学 ${lackW} 词`);
+      if (lackG) parts.push(`还需学 ${lackG} 个语法`);
+      status = `<span class="stage-badge locked">${parts.join("、")}</span>`;
       btn = `<button class="ghost small" disabled>学满后可考核</button>`;
     } else {
       status = `<span class="stage-badge ready">可参加晋级考核</span>`;
@@ -1324,12 +1456,15 @@ function renderStages(list) {
         <div>
           <div class="stage-title">${esc(st.title)}</div>
           <div class="hint">${esc(st.desc)}</div>
+          <div class="hint">要求来源：${esc(st.requirement_source || "")}</div>
         </div>
         ${status}
       </div>
-      <div class="stage-bar"><i style="width:${pct}%"></i></div>
+      <div class="stage-bar"><i style="width:${pctW}%"></i></div>
+      <div class="stage-bar gram"><i style="width:${pctG}%"></i></div>
       <div class="stage-meta">
-        <span>已学 ${st.words_learned} / ${st.words} 个 ${esc(st.level)} 单词</span>
+        <span>单词 ${st.words_learned} / ${st.words}</span>
+        <span>语法 ${st.grammar_learned || 0} / ${gReq}</span>
         <span>考核 ${st.exam_count} 题 · 正确率 ${Math.round(st.pass_ratio * 100)}% 通过</span>
         ${btn}
       </div>
@@ -1339,6 +1474,7 @@ function renderStages(list) {
 }
 async function startExam(level) {
   $("#stage-list").classList.add("hidden");
+  $("#entry-test-card").classList.add("hidden");
   const wrap = $("#stage-exam");
   wrap.classList.remove("hidden");
   wrap.innerHTML = `<div class="empty">正在生成考核题目……</div>`;
@@ -1350,13 +1486,43 @@ async function startExam(level) {
     $("#exam-back").onclick = backToStages;
     return;
   }
-  stageState.exam = { level, items: data.items || [], idx: 0, correct: 0, answered: false };
+  stageState.exam = { level, title: `${level} 晋级考核`, items: data.items || [], idx: 0, correct: 0, answered: false };
+  renderExamQuestion();
+}
+async function startEntryTest() {
+  $("#stage-list").classList.add("hidden");
+  $("#entry-test-card").classList.add("hidden");
+  const wrap = $("#stage-exam");
+  wrap.classList.remove("hidden");
+  wrap.innerHTML = `<div class="empty">正在读取入门测试……</div>`;
+  let data;
+  try { data = await api("/api/entry-test"); }
+  catch (e) {
+    wrap.innerHTML = `<div class="result-card"><img src="${MASCOT("puzzled")}" alt=""><h3>读取失败</h3><p>${esc(errMsg(e))}</p>
+      <div class="result-actions"><button class="ghost" id="exam-back">返回阶段列表</button></div></div>`;
+    $("#exam-back").onclick = backToStages;
+    return;
+  }
+  const all = data.items || [];
+  const choices = all.filter(x => x.kind === "choice").map(x => ({
+    q: x.q, choices: x.choices, answer: x.answer, explanation: x.explanation,
+    section_label: x.section_label, passage: "", audio: "",
+  }));
+  stageState.entryTranslations = all.filter(x => x.kind === "translate");
+  if (!choices.length) {
+    wrap.innerHTML = `<div class="result-card"><img src="${MASCOT("puzzled")}" alt=""><h3>题库为空</h3>
+      <div class="result-actions"><button class="ghost" id="exam-back">返回阶段列表</button></div></div>`;
+    $("#exam-back").onclick = backToStages;
+    return;
+  }
+  stageState.exam = { level: "入门", title: "入门测试", items: choices, idx: 0, correct: 0, answered: false, isEntry: true };
   renderExamQuestion();
 }
 function backToStages() {
   stageState.exam = null;
   $("#stage-exam").classList.add("hidden");
   $("#stage-list").classList.remove("hidden");
+  $("#entry-test-card").classList.remove("hidden");
   loadStages();
 }
 function renderExamQuestion() {
@@ -1375,7 +1541,7 @@ function renderExamQuestion() {
   wrap.innerHTML = `<div class="game-card">
     <div class="flash-progressbar"><i style="width:${(ex.idx / ex.items.length) * 100}%"></i></div>
     <div class="panel">
-      <div class="quiz-progress">${esc(ex.level)} 晋级考核 · 第 ${ex.idx + 1} / ${ex.items.length} 题 · 答对 ${ex.correct}${q.section_label ? ` · <span class="exam-section">${esc(q.section_label)}</span>` : ""}</div>
+      <div class="quiz-progress">${esc(ex.title || `${ex.level} 晋级考核`)} · 第 ${ex.idx + 1} / ${ex.items.length} 题 · 答对 ${ex.correct}${q.section_label ? ` · <span class="exam-section">${esc(q.section_label)}</span>` : ""}</div>
       ${q.passage ? `<div class="exam-passage jp">${esc(q.passage).replace(/\n/g, "<br>")}</div>` : ""}
       <p class="quiz-q jp">${esc(q.q).replace(/\n/g, "<br>")} ${q.audio ? audioBtn(q.audio) : ""}</p>
       <div class="choices-grid">${q.choices.map((c, i) => `<button class="choice ${/[ぁ-んァ-ヶ]/.test(c) ? "jp" : ""}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
@@ -1403,7 +1569,7 @@ function renderExamQuestion() {
       <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`} ${explain}</div>`;
     const nextWrap = document.createElement("div");
     nextWrap.className = "quiz-next";
-    nextWrap.innerHTML = `<button class="primary">${ex.idx + 1 >= ex.items.length ? "提交考核" : "下一题 →"}</button>`;
+    nextWrap.innerHTML = `<button class="primary">${ex.idx + 1 >= ex.items.length ? (ex.isEntry ? "查看结果" : "提交考核") : "下一题 →"}</button>`;
     nextWrap.querySelector("button").addEventListener("click", () => { ex.idx++; renderExamQuestion(); });
     fb.parentElement.appendChild(nextWrap);
   }));
@@ -1412,6 +1578,22 @@ async function submitExam() {
   const ex = stageState.exam;
   if (!ex) return;
   const wrap = $("#stage-exam");
+  if (ex.isEntry) {
+    const total = ex.items.length;
+    const score = Math.round((ex.correct / total) * 1000) / 10;
+    const transHtml = (stageState.entryTranslations || []).map(t => `
+      <div class="entry-trans"><div class="q">${t.ord}. ${esc(t.q)}</div><div class="a">${esc(t.answer_text || "")}</div></div>`).join("");
+    stageState.exam = null;
+    wrap.innerHTML = `<div class="result-card">
+      <img src="${MASCOT(score >= 80 ? "delighted" : score >= 60 ? "cheerful" : "sheepish")}" alt="">
+      <h3>入门测试完成</h3>
+      <p>选择题答对 ${ex.correct} / ${total}（正确率 ${score}%）</p>
+      <div class="entry-trans-wrap"><h4>翻译题参考答案</h4>${transHtml}</div>
+      <div class="result-actions"><button class="primary" id="exam-back">返回阶段列表</button></div>
+    </div>`;
+    $("#exam-back").onclick = backToStages;
+    return;
+  }
   wrap.innerHTML = `<div class="empty">正在判分……</div>`;
   let r;
   try {
@@ -1442,6 +1624,232 @@ async function submitExam() {
   if ($("#exam-retry")) $("#exam-retry").onclick = () => startExam(ex.level);
   if (passed) addXp(50);
 }
+$("#entry-test-start").addEventListener("click", () => startEntryTest());
+
+// ── 语法（语法卡 + 语法测验） ─────────────────────────────────────────────
+const gramState = { tool: "card", sub: "today", level: state.defaultLevel };
+const gramCard = { items: [], idx: 0, known: 0, forgot: 0 };
+const gramQuiz = { items: [], idx: 0, correct: 0, answered: false };
+
+function grammarSubLabels() {
+  const labels = gramState.tool === "card" ? ["今日学习", "自由练习"] : ["今日练习", "随机练习"];
+  $$("#grammar-sub button").forEach((b, i) => {
+    b.textContent = labels[i];
+    b.classList.toggle("active", b.dataset.sub === gramState.sub);
+  });
+}
+async function loadGrammarTab() {
+  $$("#grammar-tool button").forEach(x => x.classList.toggle("active", x.dataset.tool === gramState.tool));
+  $$("#grammar-level button").forEach(x => x.classList.toggle("active", x.dataset.level === gramState.level));
+  grammarSubLabels();
+  if (gramState.tool === "card") await startGrammarCards();
+  else await startGrammarQuiz();
+}
+$("#grammar-tool").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  gramState.tool = b.dataset.tool; gramState.sub = "today";
+  loadGrammarTab();
+});
+$("#grammar-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  gramState.level = b.dataset.level;
+  loadGrammarTab();
+});
+$("#grammar-sub").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  gramState.sub = b.dataset.sub;
+  loadGrammarTab();
+});
+$("#grammar-restart").addEventListener("click", () => loadGrammarTab());
+
+async function startGrammarCards() {
+  gramCard.items = []; gramCard.idx = 0; gramCard.known = 0; gramCard.forgot = 0;
+  $("#grammar-area").innerHTML = `<div class="empty">正在加载语法卡片……</div>`;
+  $("#grammar-progress-text").textContent = "";
+  let items = [];
+  try {
+    if (gramState.sub === "today") {
+      const review = await api(`/api/study/cards?type=grammar&mode=review&level=${gramState.level}&limit=20`);
+      const newc = await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=10`);
+      items = [...review.items, ...newc.items];
+    } else {
+      const data = await api(`/api/grammar/practice?level=${gramState.level}&count=20`);
+      items = data.items || [];
+    }
+  } catch (e) {
+    $("#grammar-area").innerHTML = `<div class="empty">加载失败：${esc(errMsg(e))}</div>`;
+    return;
+  }
+  gramCard.items = items;
+  renderGrammarCard();
+}
+function renderGrammarCard() {
+  const area = $("#grammar-area");
+  if (gramCard.idx >= gramCard.items.length) {
+    $("#grammar-progress-text").textContent = "";
+    if (!gramCard.items.length) {
+      area.innerHTML = `<div class="result-card">
+        <img src="${MASCOT("cheerful")}" alt="">
+        <h3>${gramState.sub === "today" ? "今日语法学习完成！" : "这里还没有语法卡"}</h3>
+        <p>${gramState.sub === "today" ? "语法新卡学完、复习也做完了。" : "换一个等级试试。"}</p>
+        <div class="result-actions"><button class="primary" id="gram-card-again">换一组</button></div>
+      </div>`;
+      $("#gram-card-again").onclick = () => loadGrammarTab();
+      return;
+    }
+    const acc = Math.round((gramCard.known / gramCard.items.length) * 100);
+    area.innerHTML = `<div class="result-card">
+      <img src="${MASCOT(acc >= 70 ? "delighted" : acc >= 40 ? "cheerful" : "sheepish")}" alt="">
+      <h3>${acc >= 70 ? "语法也记得不错！" : acc >= 40 ? "还行，再接再厉。" : "……语法还是多翻翻吧。"}</h3>
+      <p>记住了 ${gramCard.known} / ${gramCard.items.length} 个语法点（${acc}%）</p>
+      <div class="result-actions">
+        <button class="primary" id="gram-card-again">再来一组</button>
+        <button class="ghost" id="gram-card-quiz">去语法测验</button>
+      </div>
+    </div>`;
+    $("#gram-card-again").onclick = () => loadGrammarTab();
+    $("#gram-card-quiz").onclick = () => { gramState.tool = "quiz"; gramState.sub = "today"; loadGrammarTab(); };
+    return;
+  }
+  const g = gramCard.items[gramCard.idx];
+  const exs = g.examples || [];
+  const ex = exs[0];
+  $("#grammar-progress-text").textContent = `${gramCard.idx + 1} / ${gramCard.items.length} · 记住 ${gramCard.known}`;
+  area.innerHTML = `<div class="flash-wrap">
+    <div class="flash-progressbar"><i style="width:${(gramCard.idx / gramCard.items.length) * 100}%"></i></div>
+    <div class="flashcard" id="gram-card-el">
+      <div class="flash-inner">
+        <div class="flash-face flash-front">
+          <div class="w jp">${esc(g.pattern)}</div>
+          ${ex ? `<div class="gram-front-ex jp">${furigana(ex.furigana || ex.ja || "")}</div>
+          <div style="margin-top:10px">${audioBtn(ex.ja || "", "big")}</div>` : ""}
+          <div class="tip">点击卡片翻面</div>
+        </div>
+        <div class="flash-face flash-back">
+          <div class="m">${esc(g.meaning_zh || g.meaning_en || "")}</div>
+          <div class="meta">
+            <span class="pos-tag">${esc(g.level || "")}</span>
+            ${g.romaji ? `<span class="reading">${esc(g.romaji)}</span>` : ""}
+          </div>
+          ${g.formation ? `<div class="gram-formation">接续：${esc(g.formation)}</div>` : ""}
+          ${g.explanation_zh ? `<div class="gram-expl">${esc(g.explanation_zh)}</div>` : ""}
+          ${exs.map(e => `<div class="ex">
+            <div class="ja">${furigana(e.furigana || e.ja || "")} ${audioBtn(e.ja || "")}</div>
+            ${e.zh ? `<div class="zh">${esc(e.zh)}</div>` : ""}
+          </div>`).join("")}
+        </div>
+      </div>
+    </div>
+    <div class="flash-actions">
+      <button class="btn-forgot" id="gram-forgot">忘了</button>
+      <button class="btn-know" id="gram-know">记住了</button>
+    </div>
+  </div>`;
+  const card = $("#gram-card-el");
+  card.addEventListener("click", () => card.classList.toggle("flipped"));
+  $("#gram-forgot").addEventListener("click", async () => {
+    gramCard.forgot++;
+    if (gramState.sub === "today" && g.card_id) {
+      try { await postReview(g.card_id, 1); } catch {}
+    } else if (gramState.sub === "free") {
+      recordAnswer(false, { key: "grammar:" + g.gid, title: g.pattern, detail: g.meaning_zh || "" });
+    }
+    gramCard.idx++; renderGrammarCard();
+  });
+  $("#gram-know").addEventListener("click", async () => {
+    gramCard.known++;
+    if (gramState.sub === "today" && g.card_id) {
+      try { await postReview(g.card_id, 3); } catch {}
+    } else if (gramState.sub === "free") {
+      recordAnswer(true); addXp(2);
+    }
+    gramCard.idx++; renderGrammarCard();
+  });
+}
+
+async function startGrammarQuiz() {
+  gramQuiz.items = []; gramQuiz.idx = 0; gramQuiz.correct = 0; gramQuiz.answered = false;
+  $("#grammar-area").innerHTML = `<div class="empty">正在出题……</div>`;
+  $("#grammar-progress-text").textContent = "";
+  const mode = gramState.sub === "today" ? "today" : "random";
+  let data;
+  try {
+    data = await api(`/api/grammar/quiz?level=${encodeURIComponent(gramState.level)}&count=8&mode=${mode}`);
+  } catch (e) {
+    $("#grammar-area").innerHTML = `<div class="empty">出题失败：${esc(errMsg(e))}</div>`;
+    return;
+  }
+  gramQuiz.items = data.items || [];
+  if (!gramQuiz.items.length) {
+    $("#grammar-area").innerHTML = gramState.sub === "today"
+      ? `<div class="result-card"><img src="${MASCOT("cheerful")}" alt=""><h3>今日语法练习完成！</h3>
+         <p>今天的新语法和到期复习都清完了。可以切到「随机练习」巩固一下，或先去「语法卡」学几个新语法。</p></div>`
+      : `<div class="empty">题库暂时没有这个等级的语法题</div>`;
+    return;
+  }
+  renderGrammarQuiz();
+}
+function renderGrammarQuiz() {
+  const area = $("#grammar-area");
+  if (gramQuiz.idx >= gramQuiz.items.length) { renderGrammarQuizResult(); return; }
+  const q = gramQuiz.items[gramQuiz.idx];
+  gramQuiz.answered = false;
+  $("#grammar-progress-text").textContent = `第 ${gramQuiz.idx + 1} / ${gramQuiz.items.length} 题 · 答对 ${gramQuiz.correct}`;
+  area.innerHTML = `<div class="game-card">
+    <div class="flash-progressbar"><i style="width:${(gramQuiz.idx / gramQuiz.items.length) * 100}%"></i></div>
+    <div class="panel">
+      <div class="quiz-progress">语法测验 · 第 ${gramQuiz.idx + 1} / ${gramQuiz.items.length} 题${q.section_label ? ` · <span class="exam-section">${esc(q.section_label)}</span>` : ""}</div>
+      ${q.passage ? `<div class="exam-passage jp">${esc(q.passage).replace(/\n/g, "<br>")}</div>` : ""}
+      <p class="quiz-q jp">${esc(q.q).replace(/\n/g, "<br>")} ${q.audio ? audioBtn(q.audio) : ""}</p>
+      <div class="choices-grid">${q.choices.map((c, i) => `<button class="choice ${/[ぁ-んァ-ヶ]/.test(c) ? "jp" : ""}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
+      <div class="feedback hidden" id="gq-fb"></div>
+    </div>
+  </div>`;
+  $$("#grammar-area .choice").forEach(btn => btn.addEventListener("click", async () => {
+    if (gramQuiz.answered) return;
+    gramQuiz.answered = true;
+    const chosen = Number(btn.dataset.i);
+    const ok = chosen === q.answer;
+    if (ok) gramQuiz.correct++;
+    if (q.card_id) { try { await postReview(q.card_id, ok ? 3 : 1); } catch {} }
+    recordAnswer(ok, ok ? null : { key: "grammar:" + (q.q || "").slice(0, 40), title: q.choices[q.answer], detail: q.explanation || q.q || "" });
+    if (ok) addXp(5);
+    $$("#grammar-area .choice").forEach((b, i) => {
+      b.disabled = true;
+      if (i === q.answer) b.classList.add("correct");
+      else if (i === chosen) b.classList.add("wrong");
+      else b.classList.add("dim");
+    });
+    const fb = $("#gq-fb");
+    fb.className = `feedback ${ok ? "right" : "wrong"}`;
+    fb.innerHTML = `<img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
+      <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`} ${q.explanation ? esc(q.explanation) : ""}</div>`;
+    const nextWrap = document.createElement("div");
+    nextWrap.className = "quiz-next";
+    nextWrap.innerHTML = `<button class="primary">${gramQuiz.idx + 1 >= gramQuiz.items.length ? "查看结果" : "下一题 →"}</button>`;
+    nextWrap.querySelector("button").addEventListener("click", () => { gramQuiz.idx++; renderGrammarQuiz(); });
+    fb.parentElement.appendChild(nextWrap);
+  }));
+}
+function renderGrammarQuizResult() {
+  const total = gramQuiz.items.length;
+  const ratio = total ? gramQuiz.correct / total : 0;
+  $("#grammar-progress-text").textContent = "";
+  $("#grammar-area").innerHTML = `<div class="result-card">
+    <img src="${MASCOT(ratio >= 0.8 ? "delighted" : ratio >= 0.5 ? "cheerful" : "sheepish")}" alt="">
+    <h3>${ratio >= 0.8 ? "语法掌握得不错！" : ratio >= 0.5 ? "还行，再接再厉。" : "……语法卡再翻一翻吧。"}</h3>
+    <p>答对 ${gramQuiz.correct} / ${total} 题</p>
+    <div class="result-actions">
+      <button class="primary" id="gq-again">再来一轮</button>
+      <button class="ghost" id="gq-cards">去语法卡</button>
+    </div>
+  </div>`;
+  $("#gq-again").onclick = () => loadGrammarTab();
+  $("#gq-cards").onclick = () => { gramState.tool = "card"; gramState.sub = "today"; loadGrammarTab(); };
+}
 
 // ── 设置页 ─────────────────────────────────────────────────────────────────
 let settingsBound = false;
@@ -1464,6 +1872,7 @@ async function loadSettings() {
       flash.level = state.defaultLevel; flash.items = []; flash.idx = 0; flash.know = 0; flash.forgot = 0;
       quizState.level = state.defaultLevel; quizState.items = [];
       dictState.level = state.defaultLevel; dictState.items = [];
+      gramState.level = state.defaultLevel;
       toast(`默认等级已设为 ${state.defaultLevel}`);
     });
     $("#progress-reset").addEventListener("click", async () => {
@@ -1474,9 +1883,10 @@ async function loadSettings() {
         prog = loadProg();
         saveProg();
         renderMistakes();
+        renderChips();
         toast("学习进度已重置");
       } catch (e) {
-        toast(`重置失败：${e.message}`);
+        toast(`重置失败：${errMsg(e)}`);
       }
     });
     $("#settings-autoplay").addEventListener("change", () => {
@@ -1497,6 +1907,19 @@ async function loadSettings() {
         toast(`每日新词上限已设为 ${r.daily_new} 个/等级`);
       } catch (e) { toast(`保存失败：${errMsg(e)}`); }
     });
+    $("#settings-daily-grammar-save").addEventListener("click", async () => {
+      const raw = Number($("#settings-daily-grammar").value);
+      if (!Number.isFinite(raw) || raw < 1 || raw > 30) { toast("请输入 1–30 之间的数字"); return; }
+      try {
+        const r = await api("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ daily_new_grammar: Math.round(raw) }),
+        });
+        $("#settings-daily-grammar").value = r.daily_new_grammar;
+        toast(`每日新语法上限已设为 ${r.daily_new_grammar} 个/等级`);
+      } catch (e) { toast(`保存失败：${errMsg(e)}`); }
+    });
   }
   let names = [];
   try { names = Object.keys(await api("/api/voices")); } catch {}
@@ -1505,7 +1928,11 @@ async function loadSettings() {
   $("#settings-voice").value = state.voice || DEFAULT_VOICE;
   $$("#settings-level button").forEach(b => b.classList.toggle("active", b.dataset.level === state.defaultLevel));
   $("#settings-autoplay").checked = state.autoPlay;
-  try { const s = await api("/api/settings"); $("#settings-daily-new").value = s.daily_new; } catch {}
+  try {
+    const s = await api("/api/settings");
+    $("#settings-daily-new").value = s.daily_new;
+    $("#settings-daily-grammar").value = s.daily_new_grammar;
+  } catch {}
   await refreshCacheInfo();
 }
 
@@ -1535,6 +1962,7 @@ $("#speak-btn").addEventListener("click", async () => {
 // ── 启动 ──────────────────────────────────────────────────────────────────
 (async function init() {
   renderChips();
+  await syncProgress();
   await initVoices();
   const hash = location.hash.replace("#", "");
   if (hash && loaders[hash]) switchTab(hash); else loadHome();

@@ -28,6 +28,8 @@ web/assets/
 ai_data/raw/
 ai_data/processed/book_ocr/
 ai_data/processed/book_ocr_full.txt
+ai_data/processed/textbook_ocr/
+ai_data/processed/textbook_lessons/
 ai_data/processed/chapters/
 
 # ── Claude Code 内部状态 ──

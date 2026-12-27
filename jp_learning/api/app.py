@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import chat, srs, stages, tts
+from .. import chat, progress as user_progress, srs, stages, tts
 from ..config import load_config
 from ..db import connect
 from ..llm import LLMError
@@ -171,6 +171,13 @@ def vocab_detail(vid: int):
         con.close()
 
 
+def _grammar_notes() -> dict:
+    try:
+        return json.loads((ROOT / "data" / "grammar_notes.json").read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
 @app.get("/api/grammar")
 def grammar(level: str = "N5", q: str = "", limit: int = 300, offset: int = 0):
     con = _db()
@@ -187,10 +194,238 @@ def grammar(level: str = "N5", q: str = "", limit: int = 300, offset: int = 0):
             f"SELECT * FROM grammar WHERE {wsql} ORDER BY gid LIMIT ? OFFSET ?",
             tuple(args + [limit, offset]),
         )
+        notes = _grammar_notes()
         for r in rows:
             r["examples"] = _json_field(r, "examples") or []
             r["tags"] = _json_field(r, "tags") or []
+            r["notes"] = notes.get(r["gid"], [])
         return {"total": total, "items": rows}
+    finally:
+        con.close()
+
+
+def _grammar_pool(con, level: str) -> list[dict]:
+    rows = _rows(con, "SELECT * FROM grammar WHERE level=? AND length(meaning_zh)>0", (level,))
+    for r in rows:
+        r["examples"] = _json_field(r, "examples") or []
+    return rows
+
+
+def _similar_text(a: str, b: str) -> bool:
+    a, b = (a or "").strip(), (b or "").strip()
+    if not a or not b:
+        return False
+    return a == b or a in b or b in a
+
+
+def _build_grammar_questions(targets: list[dict], pool: list[dict], count: int,
+                             rng: random.Random) -> list[dict]:
+    """从语法库生成「含义题 / 接续题」。"""
+    items = []
+    used = set()
+    for g in targets:
+        if len(items) >= count:
+            break
+        if g["id"] in used:
+            continue
+        qtype = rng.choice(["g2m", "g2f"])
+        if qtype == "g2m":
+            answer = g.get("meaning_zh") or ""
+            if not answer:
+                continue
+            opts = [answer]
+            for o in pool:
+                if len(opts) >= 4:
+                    break
+                m = o.get("meaning_zh") or ""
+                if m and not _similar_text(m, answer) and not any(_similar_text(m, x) for x in opts):
+                    opts.append(m)
+            if len(opts) < 4:
+                continue
+            q = f"「{g['pattern']}」的意思是？"
+        else:
+            answer = g.get("formation") or ""
+            if not answer:
+                continue
+            opts = [answer]
+            for o in pool:
+                if len(opts) >= 4:
+                    break
+                f = o.get("formation") or ""
+                if f and not _similar_text(f, answer) and not any(_similar_text(f, x) for x in opts):
+                    opts.append(f)
+            if len(opts) < 4:
+                continue
+            q = f"「{g['pattern']}」的接续是？"
+        rest = opts[1:]
+        rng.shuffle(rest)
+        choices = [answer] + rest
+        rng.shuffle(choices)
+        items.append({
+            "q": q, "choices": choices, "answer": choices.index(answer),
+            "audio": "", "passage": "",
+            "explanation": f"{g['pattern']}：{g.get('meaning_zh') or ''}（接续：{g.get('formation') or '—'}）",
+            "word": "", "reading": "", "meaning_zh": "",
+            "section": "grammar", "section_label": "语法", "mode": qtype,
+            "card_id": g.get("card_id"), "_gid": g["id"],
+        })
+        used.add(g["id"])
+    return items
+
+
+@app.get("/api/grammar/practice")
+def grammar_practice(level: str = "N5", count: int = 20):
+    """语法卡自由练习：随机语法点。"""
+    con = _db()
+    try:
+        rows = _rows(
+            con,
+            "SELECT * FROM grammar WHERE level=? AND length(meaning_zh)>0 ORDER BY RANDOM() LIMIT ?",
+            (level, count),
+        )
+        for r in rows:
+            r["examples"] = _json_field(r, "examples") or []
+            r["tags"] = _json_field(r, "tags") or []
+        return {"level": level, "items": rows}
+    finally:
+        con.close()
+
+
+@app.get("/api/grammar/quiz")
+def grammar_quiz(level: str = "N5", count: int = 8, mode: str = "random"):
+    """语法选择题：今日练习（今日语法队列）/ 随机练习（语法库生成 + 真题文法题 + 助词填空）。"""
+    con = _db()
+    try:
+        rng = random.Random()
+        pool = _grammar_pool(con, level)
+        if len(pool) < 4:
+            return {"level": level, "mode": mode, "items": []}
+        if mode == "today":
+            targets = srs.today_grammar_queue(con, level=level, limit=max(count * 2, 20))
+            if not targets:
+                return {"level": level, "mode": mode, "items": []}
+            items = _build_grammar_questions(targets, pool, count, rng)
+            for it in items:
+                gid = it.pop("_gid", None)
+                if not it.get("card_id") and gid:
+                    it["card_id"] = srs.find_card(con, gid, "grammar")
+            return {"level": level, "mode": mode, "items": items}
+
+        # 随机练习：一半语法库生成、其余真题文法题 + 助词填空
+        gen_n = max(1, count // 2)
+        targets = _rows(
+            con,
+            "SELECT * FROM grammar WHERE level=? AND length(meaning_zh)>0 ORDER BY RANDOM() LIMIT ?",
+            (level, gen_n * 3),
+        )
+        items = _build_grammar_questions(targets, pool, gen_n, rng)
+        for it in items:
+            gid = it.pop("_gid", None)
+            if gid and not it.get("card_id"):
+                it["card_id"] = srs.find_card(con, gid, "grammar")
+        remain = count - len(items)
+
+        particle_n = 0
+        if level in ("N5", "N4") and remain > 0:
+            particle_n = max(1, min(remain, count // 4 or 1))
+            try:
+                pdata = particles(level=level, count=particle_n)
+                for p in pdata.get("items", []):
+                    choices = p.get("choices") or []
+                    if p.get("answer") not in choices:
+                        continue
+                    items.append({
+                        "q": p["sentence"], "choices": choices,
+                        "answer": choices.index(p["answer"]),
+                        "explanation": f"{p.get('full', '')} — {p.get('zh', '')}",
+                        "passage": "", "audio": "",
+                        "word": "", "reading": "", "meaning_zh": "",
+                        "section": "particle", "section_label": "助词",
+                        "mode": "particle", "card_id": None,
+                    })
+            except Exception:
+                pass
+
+        remain = count - len(items)
+        if remain > 0:
+            rows = _rows(
+                con,
+                "SELECT * FROM exam_question WHERE level=? AND section='grammar' ORDER BY RANDOM() LIMIT ?",
+                (level, remain),
+            )
+            for r in rows:
+                try:
+                    choices = json.loads(r["choices"])
+                except Exception:
+                    continue
+                items.append({
+                    "q": r["prompt"], "choices": choices, "answer": r["answer"],
+                    "explanation": r.get("explanation") or "",
+                    "passage": r.get("passage") or "", "audio": "",
+                    "word": "", "reading": "", "meaning_zh": "",
+                    "section": "grammar", "section_label": "文法",
+                    "mode": "exam_grammar", "card_id": None,
+                })
+        rng.shuffle(items)
+        return {"level": level, "mode": mode, "items": items[:count]}
+    finally:
+        con.close()
+
+
+# ── 课本（《新日本语教程》） ────────────────────────────────────────────────
+
+TEXTBOOK_META = {
+    "chu1": ("新日本语教程 初级1", "N5"),
+    "chu2": ("新日本语教程 初级2", "N4"),
+    "zhong1": ("新日本语教程 中级1", "N3"),
+    "zhong2": ("新日本语教程 中级2", "N2"),
+    "gao1": ("新日本语教程 高级1", "N1"),
+    "gao2": ("新日本语教程 高级2", "N1"),
+}
+
+
+@app.get("/api/textbook/books")
+def textbook_books():
+    con = _db()
+    try:
+        rows = _rows(
+            con,
+            "SELECT book, book_title, level, lesson_no, title, content FROM textbook_lesson ORDER BY book, lesson_no",
+        )
+    finally:
+        con.close()
+    books: dict[str, dict] = {}
+    for b, (title, level) in TEXTBOOK_META.items():
+        books[b] = {"book": b, "title": title, "level": level, "lessons": []}
+    for r in rows:
+        b = books.get(r["book"])
+        if not b:
+            continue
+        has_content = bool(r["content"]) and r["content"] != "{}"
+        b["lessons"].append({
+            "lesson_no": r["lesson_no"],
+            "title": r["title"] or "",
+            "has_content": has_content,
+        })
+    return {"books": [b for b in books.values() if b["lessons"]]}
+
+
+@app.get("/api/textbook/lesson")
+def textbook_lesson(book: str, no: int):
+    con = _db()
+    try:
+        row = con.execute(
+            "SELECT book, book_title, level, lesson_no, title, content FROM textbook_lesson WHERE book=? AND lesson_no=?",
+            (book, no),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "没有这一课")
+        content = _json_field(dict(row), "content") or {}
+        return {
+            "book": row["book"], "book_title": row["book_title"], "level": row["level"],
+            "lesson_no": row["lesson_no"], "title": row["title"] or content.get("title") or "",
+            "content": content,
+        }
     finally:
         con.close()
 
@@ -205,6 +440,7 @@ def grammar_detail(gid: str):
         r = rows[0]
         for k in ("examples", "tags"):
             r[k] = _json_field(r, k) or []
+        r["notes"] = _grammar_notes().get(r["gid"], [])
         return r
     finally:
         con.close()
@@ -657,14 +893,15 @@ def study_today(level: str = "N5"):
 
 
 @app.get("/api/study/cards")
-def study_cards(mode: str = "review", level: str = "N5", limit: int = 20):
+def study_cards(mode: str = "review", level: str = "N5", limit: int = 20, type: str = "vocab"):
+    item_type = "grammar" if type == "grammar" else "vocab"
     con = _db()
     try:
         if mode == "new":
-            items = srs.assign_new_cards(con, level=level, n=limit)
+            items = srs.assign_new_cards(con, level=level, n=limit, item_type=item_type)
         else:
-            items = srs.due_cards(con, level=level, limit=limit)
-        return {"mode": mode, "level": level, "items": items}
+            items = srs.due_cards(con, level=level, limit=limit, item_type=item_type)
+        return {"mode": mode, "type": item_type, "level": level, "items": items}
     finally:
         con.close()
 
@@ -683,6 +920,7 @@ def study_reset():
     con = _db()
     try:
         srs.reset(con)
+        user_progress.reset(con)
         return {"ok": True}
     finally:
         con.close()
@@ -697,17 +935,134 @@ def progress_stats():
         con.close()
 
 
+# ── 学习进度（XP / 连续打卡 / 小剧场通关 / 错题本） ─────────────────────────
+
+class XpReq(BaseModel):
+    delta: int
+
+
+class AnswerReq(BaseModel):
+    ok: bool
+    mistake: dict | None = None
+
+
+class LessonReq(BaseModel):
+    slug: str
+
+
+class MistakeReq(BaseModel):
+    key: str
+    title: str = ""
+    detail: str = ""
+
+
+class DailyReq(BaseModel):
+    done: bool = True
+
+
+class ImportReq(BaseModel):
+    data: dict
+
+
+@app.get("/api/progress")
+def progress_get():
+    con = _db()
+    try:
+        return user_progress.get_progress(con)
+    finally:
+        con.close()
+
+
+@app.post("/api/progress/xp")
+def progress_add_xp(req: XpReq):
+    con = _db()
+    try:
+        return {"xp": user_progress.add_xp(con, req.delta)}
+    finally:
+        con.close()
+
+
+@app.post("/api/progress/answer")
+def progress_answer(req: AnswerReq):
+    con = _db()
+    try:
+        return user_progress.record_answer(con, req.ok, req.mistake)
+    finally:
+        con.close()
+
+
+@app.post("/api/progress/lesson")
+def progress_lesson(req: LessonReq):
+    con = _db()
+    try:
+        return user_progress.mark_lesson(con, req.slug)
+    finally:
+        con.close()
+
+
+@app.post("/api/progress/mistake")
+def progress_add_mistake(req: MistakeReq):
+    con = _db()
+    try:
+        user_progress.add_mistake(con, req.key, req.title, req.detail)
+        return user_progress.get_progress(con)
+    finally:
+        con.close()
+
+
+@app.delete("/api/progress/mistake")
+def progress_remove_mistake(key: str):
+    con = _db()
+    try:
+        user_progress.remove_mistake(con, key)
+        return user_progress.get_progress(con)
+    finally:
+        con.close()
+
+
+@app.post("/api/progress/mistakes/clear")
+def progress_clear_mistakes():
+    con = _db()
+    try:
+        user_progress.clear_mistakes(con)
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@app.post("/api/progress/daily")
+def progress_daily(req: DailyReq):
+    con = _db()
+    try:
+        return user_progress.set_daily_done(con, req.done)
+    finally:
+        con.close()
+
+
+@app.post("/api/progress/import")
+def progress_import(req: ImportReq):
+    con = _db()
+    try:
+        return user_progress.import_progress(con, req.data)
+    finally:
+        con.close()
+
+
 # ── 设置（服务端配置） ──────────────────────────────────────────────────────
 
 class SettingsReq(BaseModel):
-    daily_new: int
+    daily_new: int | None = None
+    daily_new_grammar: int | None = None
 
 
 @app.get("/api/settings")
 def get_settings():
     con = _db()
     try:
-        return {"daily_new": srs.get_daily_new(con)}
+        return {
+            "daily_new": srs.get_daily_new(con),
+            "daily_new_grammar": srs.get_daily_new(con, "grammar"),
+        }
     finally:
         con.close()
 
@@ -716,7 +1071,14 @@ def get_settings():
 def set_settings(req: SettingsReq):
     con = _db()
     try:
-        return {"daily_new": srs.set_daily_new(con, req.daily_new)}
+        if req.daily_new is not None:
+            srs.set_daily_new(con, req.daily_new)
+        if req.daily_new_grammar is not None:
+            srs.set_daily_new(con, req.daily_new_grammar, "grammar")
+        return {
+            "daily_new": srs.get_daily_new(con),
+            "daily_new_grammar": srs.get_daily_new(con, "grammar"),
+        }
     finally:
         con.close()
 
@@ -727,6 +1089,26 @@ class ExamReq(BaseModel):
     level: str
     correct: int
     total: int
+
+
+@app.get("/api/entry-test")
+def entry_test():
+    """入门班结课测试（40 选择题 + 10 翻译题）。"""
+    con = _db()
+    try:
+        rows = _rows(con, "SELECT * FROM entry_question ORDER BY ord")
+        items = []
+        for r in rows:
+            items.append({
+                "ord": r["ord"], "section": r["section"], "section_label": r["section_label"],
+                "kind": r["kind"], "q": r["prompt"],
+                "choices": json.loads(r["choices"]) if r["choices"] else [],
+                "answer": r["answer"], "answer_text": r["answer_text"] or "",
+                "explanation": r["explanation"] or "",
+            })
+        return {"items": items}
+    finally:
+        con.close()
 
 
 @app.get("/api/stages")

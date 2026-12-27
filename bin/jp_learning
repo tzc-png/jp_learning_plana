@@ -22,8 +22,17 @@ PORT=8765
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 read_pid() { [ -f "$1" ] && head -1 "$1" 2>/dev/null; }
 
-# 通过进程命令行特征兜底找 pid（pid 文件缺失时用）
-find_by_pattern() { pgrep -f "$1" 2>/dev/null | head -1; }
+# 通过进程命令行特征兜底找 pid（pid 文件缺失时用；要求进程可执行文件是 python，避免匹配到 shell 命令行本身）
+find_by_pattern() {
+  local pat="$1" pid exe
+  for pid in $(pgrep -f "$pat" 2>/dev/null); do
+    [ "$pid" = "$$" ] && continue
+    exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null || true)
+    case "$exe" in
+      *python*) echo "$pid"; return 0;;
+    esac
+  done
+}
 
 tts_running() { alive "$(read_pid "$TTSPID")" && [ -S "$SOCK" ] || alive "$(find_by_pattern 'GPT_Sovits/tts_server.py')"; }
 web_running() { alive "$(read_pid "$WEBPID")" || alive "$(find_by_pattern 'jp_learning.api.app')"; }
@@ -61,7 +70,8 @@ tts_stop() {
 }
 
 open_browser() {
-  # 有图形界面时，自动在默认浏览器打开 Web 首页
+  # 有图形界面时，自动在默认浏览器打开 Web 首页；JP_NO_OPEN=1 可跳过（调试/后台场景）
+  if [ "${JP_NO_OPEN:-0}" = "1" ]; then return 0; fi
   if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v xdg-open >/dev/null 2>&1; then
     ( sleep 0.6; xdg-open "http://127.0.0.1:$PORT" >/dev/null 2>&1 ) &
     echo "已在默认浏览器打开"
