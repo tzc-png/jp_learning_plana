@@ -31,6 +31,7 @@ body {
   background-attachment: fixed;
   color: var(--ink);
   font-family: "Noto Sans SC", "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 17px;
   line-height: 1.65;
   min-height: 100vh;
   display: flex;
@@ -38,6 +39,14 @@ body {
 }
 .jp, ruby, .word, .pattern, .k, .sentence, .flash-front .w, .d-line .ja {
   font-family: "Noto Serif JP", "Noto Serif CJK JP", "Yu Mincho", "Hiragino Mincho ProN", serif;
+}
+/* 假名注音放大：默认 rt 只有约 50% 太小，看不清 */
+ruby rt {
+  font-size: .68em;
+  font-weight: 500;
+  color: var(--purple);
+  line-height: 1.1;
+  letter-spacing: .01em;
 }
 .hidden { display: none !important; }
 

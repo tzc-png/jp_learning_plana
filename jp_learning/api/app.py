@@ -1065,10 +1065,11 @@ def _daily_defaults(con, level: str) -> dict[str, dict]:
 
     def new_queue(item_type: str, daily: int, n_cap: int) -> int:
         table = "grammar" if item_type == "grammar" else "vocab"
-        unreviewed = con.execute(
+        start, end = srs._day_bounds_utc()
+        today_new = con.execute(
             f"SELECT COUNT(*) FROM card c JOIN {table} t ON t.id=c.item_id "
-            "WHERE c.item_type=? AND c.last_review IS NULL AND t.level=?",
-            (item_type, level),
+            "WHERE c.item_type=? AND c.created_at >= ? AND c.created_at < ? AND t.level=?",
+            (item_type, start, end, level),
         ).fetchone()[0]
         if item_type == "grammar":
             pool = con.execute(
@@ -1083,12 +1084,12 @@ def _daily_defaults(con, level: str) -> dict[str, dict]:
                 (level,),
             ).fetchone()[0]
         quota = max(0, daily - srs._new_assigned_today(con, level, item_type))
-        return min(n_cap, min(unreviewed, n_cap) + min(quota, pool))
+        return min(n_cap, min(today_new, n_cap) + min(quota, pool))
 
     v_due = srs.due_count(con, level, "vocab")
     g_due = srs.due_count(con, level, "grammar")
-    v_newq = new_queue("vocab", daily_v, 10)
-    g_newq = new_queue("grammar", daily_g, 10)
+    v_newq = new_queue("vocab", daily_v, daily_v)
+    g_newq = new_queue("grammar", daily_g, daily_g)
     dq = srs.get_daily_count(con, "quiz")
     dgq = srs.get_daily_count(con, "grammar_quiz")
     dd = srs.get_daily_count(con, "dictation")

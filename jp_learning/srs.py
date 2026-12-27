@@ -300,16 +300,38 @@ def assign_new_cards(con, level: str = "N5", n: int | None = None,
 
 
 def today_queue(con, level: str = "N5", limit: int = 20) -> list[dict]:
-    """今日练习队列（单词）：到期复习卡 + 今日新卡（测验/听写共用）。"""
-    return due_cards(con, level=level, limit=limit) + assign_new_cards(con, level=level, n=limit)
+    """今日练习队列（单词）：到期复习卡 + 今日新卡（测验/听写共用）。
+
+    今日新卡按 created_at 是否在今天来判断，而不是「还没复习」，这样先做单词卡
+    （把新卡复习掉）之后，测验/听写仍能取到同一批今日新词，内容对应、不为空。
+    """
+    assign_new_cards(con, level=level, n=get_daily_new(con, "vocab"), item_type="vocab")
+    return due_cards(con, level=level, limit=limit) + _today_new_cards(con, level, limit, "vocab")
 
 
 def today_grammar_queue(con, level: str = "N5", limit: int = 20) -> list[dict]:
     """今日练习队列（语法）：到期复习语法卡 + 今日新语法卡。"""
+    assign_new_cards(con, level=level, n=get_daily_new(con, "grammar"), item_type="grammar")
     return (
         due_cards(con, level=level, limit=limit, item_type="grammar")
-        + assign_new_cards(con, level=level, n=limit, item_type="grammar")
+        + _today_new_cards(con, level, limit, "grammar")
     )
+
+
+def _today_new_cards(con, level: str, limit: int, item_type: str = "vocab") -> list[dict]:
+    """今天新引入的卡片（无论是否已复习）。"""
+    sel, join = _select_join(item_type)
+    lv_col = "g.level" if item_type == "grammar" else "v.level"
+    start, end = _day_bounds_utc()
+    rows = _rows(
+        con,
+        sel + join + f"WHERE c.item_type=? AND {lv_col}=? AND c.created_at >= ? AND c.created_at < ? "
+        "ORDER BY c.id LIMIT ?",
+        (item_type, level, start, end, limit),
+    )
+    for r in rows:
+        r["examples"] = _json_field(r, "examples") or []
+    return rows
 
 
 def _new_studied_today(con, level: str, item_type: str = "vocab") -> int:

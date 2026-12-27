@@ -35,13 +35,15 @@ const state = {
   lessonSource: "self",
 };
 
-const dailyCounts = { quiz: 8, grammar_quiz: 8, dictation: 8 };
+const dailyCounts = { quiz: 8, grammar_quiz: 8, dictation: 8, new_vocab: 10, new_grammar: 5 };
 async function refreshDailyCounts() {
   try {
     const s = await api("/api/settings");
     dailyCounts.quiz = s.daily_quiz || 8;
     dailyCounts.grammar_quiz = s.daily_grammar_quiz || 8;
     dailyCounts.dictation = s.daily_dictation || 8;
+    dailyCounts.new_vocab = s.daily_new || 10;
+    dailyCounts.new_grammar = s.daily_new_grammar || 5;
   } catch {}
 }
 
@@ -669,7 +671,7 @@ async function loadFlash(restart = false) {
     let items;
     if (flash.mode === "study") {
       const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
-      const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=10`);
+      const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
       items = [...review.items, ...newc.items];
     } else {
       const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
@@ -1805,7 +1807,7 @@ async function startGrammarCards(force = false) {
   try {
     if (gramState.sub === "today") {
       const review = await api(`/api/study/cards?type=grammar&mode=review&level=${gramState.level}&limit=20`);
-      const newc = await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=10`);
+      const newc = await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=${dailyCounts.new_grammar}`);
       items = [...review.items, ...newc.items];
     } else {
       const data = await api(`/api/grammar/practice?level=${gramState.level}&count=20`);
@@ -2106,6 +2108,7 @@ async function loadSettings() {
           body: JSON.stringify({ daily_new: Math.round(raw) }),
         });
         $("#settings-daily-new").value = r.daily_new;
+        dailyCounts.new_vocab = r.daily_new;
         toast(`每日新词上限已设为 ${r.daily_new} 个/等级`);
       } catch (e) { toast(`保存失败：${errMsg(e)}`); }
     });
@@ -2119,6 +2122,7 @@ async function loadSettings() {
           body: JSON.stringify({ daily_new_grammar: Math.round(raw) }),
         });
         $("#settings-daily-grammar").value = r.daily_new_grammar;
+        dailyCounts.new_grammar = r.daily_new_grammar;
         toast(`每日新语法上限已设为 ${r.daily_new_grammar} 个/等级`);
       } catch (e) { toast(`保存失败：${errMsg(e)}`); }
     });
@@ -2176,6 +2180,8 @@ async function loadSettings() {
     dailyCounts.quiz = s.daily_quiz || 8;
     dailyCounts.grammar_quiz = s.daily_grammar_quiz || 8;
     dailyCounts.dictation = s.daily_dictation || 8;
+    dailyCounts.new_vocab = s.daily_new || 10;
+    dailyCounts.new_grammar = s.daily_new_grammar || 5;
   } catch {}
   await refreshCacheInfo();
 }
