@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 os.environ.setdefault("OMP_NUM_THREADS", "6")
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC_DIR = ROOT / "user_data" / "hero3046" / "主教材《新日本语教程》+《超好笑我是日语学习书》"
@@ -44,6 +45,9 @@ def _init_workers():
     import easyocr
     import torch
     use_gpu = torch.cuda.is_available()
+    if use_gpu:
+        # 限制每个进程的显存，避免多 worker + TTS 时 CUDA OOM
+        torch.cuda.set_per_process_memory_fraction(float(os.environ.get("OCR_GPU_FRAC", "0.24")))
     ja = easyocr.Reader(["ja"], gpu=use_gpu, verbose=False)
     _readers = (ja,)
 
@@ -84,7 +88,20 @@ def _ocr_page(task: tuple[str, int]) -> str:
     if not _render(pdf, page, img):
         return "fail"
     ja = _readers[0]
-    ja_lines = ja.readtext(str(img), detail=0, paragraph=False)
+    try:
+        ja_lines = ja.readtext(str(img), detail=0, paragraph=False)
+    except Exception as e:  # 例如 CUDA OOM：跳过该页，之后可断点续跑补上
+        try:
+            import torch
+            torch.cuda.empty_cache()
+        except Exception:
+            pass
+        print(f"[{book}] page {page} 失败: {str(e)[:100]}", flush=True)
+        try:
+            img.unlink()
+        except OSError:
+            pass
+        return "fail"
     block = f"\n===== 第 {page} 页 =====\n[JP]\n" + "\n".join(ja_lines) + "\n"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file.write_text(block, encoding="utf-8")
@@ -130,7 +147,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--book", choices=list(BOOKS))
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--workers", type=int, default=1)
     args = ap.parse_args()
     books = list(BOOKS) if args.all else ([args.book] if args.book else None)
     if not books:

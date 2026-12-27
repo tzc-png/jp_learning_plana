@@ -38,7 +38,7 @@ BOOKS = {
     "gao2": {"title": "新日本语教程 高级2", "level": "N1", "lessons": 12},
 }
 
-MARKERS = ("基本句型", "必修単語", "基本句例")
+MARKERS = ("基本句型", "必修単語")
 TOC_RE = re.compile(r"第\s*[0-9０-９]{1,2}\s*[課课]")
 
 
@@ -65,17 +65,32 @@ def detect_starts(book: str, pages: dict[int, str]) -> list[int]:
         if len(TOC_RE.findall(text[:600])) >= 3:
             continue
         head = "".join(l.strip() for l in text.splitlines() if l.strip())[:160]
-        is_start = any(mk in head for mk in MARKERS)
-        if not is_start and ("発音" in head or "はつおん" in head or "仮名と" in head):
-            is_start = True
+        if book in ("chu1", "chu2"):
+            is_start = any(mk in head for mk in MARKERS)
+            if not is_start and book == "chu1" and ("発音" in head or "はつおん" in head or "仮名と" in head):
+                is_start = True
+        else:
+            # 中/高级：课首页开头是「第N課 ...」（OCR 常把「第」或「課」识别成别的字，
+            # 常见形式：第課… / 第12課… / 11課… / 第10働く… / 翁9課… / 常り課…）
+            h = head[:12]
+            m = re.match(r"^.{0,1}第.{0,4}?(?:[0-9０-９]{1,2}\s*)?[課课]", h)
+            idx = min([i for i in (head[:6].find("課"), head[:6].find("课")) if i >= 0], default=-1)
+            by_ke = idx >= 0 and (head[idx + 1: idx + 2] not in "長内外国金税")
+            by_num = bool(re.match(r"^.{0,2}?[0-9０-９]{1,2}\s*[課课]", h))
+            by_num2 = bool(re.match(
+                r"^.{0,1}第\s*[0-9０-９]{1,2}(?![名位回次人万円組号番目])", h))
+            is_start = bool(m) or by_ke or by_num or by_num2
         if is_start:
-            # 跳过封面/前言（第一个 marker 前一般有 > 10 页）
             starts.append(p)
     # 去重相邻过近（同一课跨页误判）——要求间隔 >= 4 页
     filtered: list[int] = []
     for p in starts:
         if not filtered or p - filtered[-1] >= 4:
             filtered.append(p)
+    # 附录/译文/索引里也常出现「基本句例」等字样，按教材实际课数截断
+    expected = BOOKS.get(book, {}).get("lessons")
+    if expected and len(filtered) > expected:
+        filtered = filtered[:expected]
     return filtered
 
 
@@ -109,6 +124,7 @@ def build_structure(book: str) -> dict:
             (book, meta["title"], meta["level"], no, info["start_page"], info["end_page"],
              book, no),
         )
+    con.execute("DELETE FROM textbook_lesson WHERE book=? AND lesson_no > ?", (book, len(lessons)))
     con.commit()
     con.close()
     return lessons
@@ -136,7 +152,7 @@ def extract_one(book: str, no: int, text: str) -> dict:
     cfg = BOOKS[book]
     prompt = PROMPT.format(book_title=cfg["title"], no=no, level=cfg["level"])
     msgs = [{"role": "user", "content": prompt + "\n\n【OCR 文本】\n" + text[:14000]}]
-    data = LLMClient().chat_json(msgs, temperature=0.2, max_tokens=4096)
+    data = LLMClient().chat_json(msgs, temperature=0.2, max_tokens=8000)
     if not isinstance(data, dict):
         raise ValueError(f"bad json type: {type(data)}")
     return data
