@@ -19,8 +19,8 @@
     <button data-tab="home" class="active">小课堂</button>
     <button data-tab="lessons">小剧场</button>
     <button data-tab="flashcard">单词卡</button>
-    <button data-tab="dictation">听写</button>
     <button data-tab="grammar">语法</button>
+    <button data-tab="dictation">听写</button>
     <button data-tab="chat">对话</button>
     <button data-tab="stages">阶段</button>
     <button data-tab="library">资料库</button>
@@ -372,6 +372,17 @@
           <label class="checkbox-label">
             <input type="checkbox" id="settings-autoplay">
             自动朗读
+          </label>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>自由练习每次随机</strong>
+            <span class="hint">开启后每次进入自由练习都重新随机出一批；关闭后切回同一选项会保留上次的卡片/题目</span>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" id="settings-free-shuffle">
+            每次重新随机
           </label>
         </div>
 
