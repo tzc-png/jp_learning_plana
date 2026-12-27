@@ -965,10 +965,12 @@ function renderQuizResult() {
     <p>获得经验 +${correct * 5 + (quizState.daily ? 10 : 0)} XP</p>
     <div class="result-actions">
       <button class="primary" id="quiz-again">${quizState.daily ? "随机再来一轮" : "再来一轮"}</button>
+      <button class="ghost" id="quiz-review">回顾今日</button>
       <button class="ghost" id="quiz-home">回小课堂</button>
     </div>
   </div>`;
   $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.mode === "today" ? dailyCounts.quiz : 8, daily: quizState.daily, mode: quizState.mode, fresh: true });
+  $("#quiz-review").onclick = () => openReview("vocab", quizState.level);
   $("#quiz-home").onclick = () => switchTab("home");
 }
 
@@ -1065,10 +1067,12 @@ function renderDictation() {
       <p>听对 ${dictState.correct} / ${dictState.items.length} 题</p>
       <div class="result-actions">
         <button class="primary" id="dict-again">换一组</button>
+        <button class="ghost" id="dict-review">回顾今日</button>
         <button class="ghost" id="dict-home">回小课堂</button>
       </div>
     </div>`;
     $("#dict-again").onclick = () => loadDictation(true);
+    $("#dict-review").onclick = () => openReview("vocab", dictState.level);
     $("#dict-home").onclick = () => switchTab("home");
     return;
   }
@@ -2097,10 +2101,12 @@ function renderGrammarQuizResult() {
     <p>答对 ${gramQuiz.correct} / ${total} 题</p>
     <div class="result-actions">
       <button class="primary" id="gq-again">再来一轮</button>
+      <button class="ghost" id="gq-review">回顾今日</button>
       <button class="ghost" id="gq-cards">去语法卡</button>
     </div>
   </div>`;
   $("#gq-again").onclick = () => startGrammarQuiz(true);
+  $("#gq-review").onclick = () => openReview("grammar", gramState.level);
   $("#gq-cards").onclick = () => { gramState.tool = "card"; loadGrammarTab(); };
 }
 
