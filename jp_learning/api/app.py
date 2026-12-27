@@ -7,11 +7,14 @@ import re
 import sqlite3
 from pathlib import Path
 
+from datetime import date
+
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
-from .. import tts
+from .. import srs, tts
 from ..config import load_config
 from ..db import connect
 
@@ -588,6 +591,82 @@ def audio(text: str, voice: str = ""):
     except Exception as e:
         raise HTTPException(503, f"语音合成失败：{e}")
     return FileResponse(path, media_type="audio/wav")
+
+
+# ── 学习引擎（SRS） ────────────────────────────────────────────────────────
+
+DAILY_NEW_DEFAULT = 10
+
+
+def _daily_new_target(con) -> int:
+    row = con.execute("SELECT value FROM meta WHERE key='daily_new_target'").fetchone()
+    return int(row["value"]) if row else DAILY_NEW_DEFAULT
+
+
+def _today_new_done(con) -> int:
+    row = con.execute("SELECT new_cards FROM daily_log WHERE date=?", (date.today().isoformat(),)).fetchone()
+    return row["new_cards"] if row else 0
+
+
+class ReviewReq(BaseModel):
+    card_id: int
+    rating: int  # 1=Again 2=Hard 3=Good 4=Easy
+
+
+@app.get("/api/study/today")
+def study_today(level: str = "N5"):
+    con = _db()
+    try:
+        target = _daily_new_target(con)
+        new_done = _today_new_done(con)
+        due = srs.stats(con)["due_today"]
+        return {"level": level, "daily_new": target, "new_done": new_done, "review_due": due}
+    finally:
+        con.close()
+
+
+@app.get("/api/study/cards")
+def study_cards(mode: str = "review", level: str = "N5", limit: int = 20):
+    con = _db()
+    try:
+        if mode == "new":
+            target = _daily_new_target(con)
+            new_done = _today_new_done(con)
+            n = max(0, min(limit, target - new_done))
+            items = srs.assign_new_cards(con, level=level, n=n) if n > 0 else []
+        else:
+            items = srs.due_cards(con, level=level, limit=limit)
+        return {"mode": mode, "level": level, "items": items}
+    finally:
+        con.close()
+
+
+@app.post("/api/study/review")
+def study_review(req: ReviewReq):
+    con = _db()
+    try:
+        return srs.review_card(con, req.card_id, req.rating)
+    finally:
+        con.close()
+
+
+@app.post("/api/study/reset")
+def study_reset():
+    con = _db()
+    try:
+        srs.reset(con)
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@app.get("/api/progress/stats")
+def progress_stats():
+    con = _db()
+    try:
+        return srs.stats(con)
+    finally:
+        con.close()
 
 
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

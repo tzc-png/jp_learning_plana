@@ -213,15 +213,20 @@ async function loadHome() {
   let totalLessons = 8;
   try { totalLessons = (await api("/api/lessons")).length || 8; } catch {}
   const doneLessons = Object.keys(prog.lessons || {}).length;
-  const acc = prog.answered ? Math.round((prog.correct / prog.answered) * 100) : 0;
-  $("#home-stats").innerHTML = `
-    <div class="stat-card"><div class="num">${prog.xp || 0}</div><div class="lbl">XP 经验值</div></div>
-    <div class="stat-card"><div class="num">${prog.streak || 0} 天</div><div class="lbl">连续打卡</div></div>
-    <div class="stat-card"><div class="num">${doneLessons}/${totalLessons}</div><div class="lbl">通关小剧场</div></div>
-    <div class="stat-card"><div class="num">${prog.answered ? acc + "%" : "—"}</div><div class="lbl">答题正确率（${prog.answered || 0} 题）</div></div>`;
 
-  const dailyDone = prog.dailyDate === todayStr() && prog.dailyDone;
-  $("#btn-daily").textContent = dailyDone ? "今日挑战已完成 ✓" : "每日挑战（3 题）";
+  let s = { streak: 0, total_reviews: 0, correct_rate: 0, learning: 0, review: 0, relearning: 0 };
+  try { s = await api("/api/progress/stats"); } catch {}
+  let t = { daily_new: 10, new_done: 0, review_due: 0 };
+  try { t = await api(`/api/study/today?level=${state.defaultLevel}`); } catch {}
+
+  $("#home-stats").innerHTML = `
+    <div class="stat-card"><div class="num">${s.streak || 0} 天</div><div class="lbl">连续打卡</div></div>
+    <div class="stat-card"><div class="num">${s.total_reviews || 0}</div><div class="lbl">累计复习</div></div>
+    <div class="stat-card"><div class="num">${s.correct_rate ? s.correct_rate + "%" : "—"}</div><div class="lbl">复习正确率</div></div>
+    <div class="stat-card"><div class="num">${(s.learning || 0) + (s.review || 0) + (s.relearning || 0)}</div><div class="lbl">学习中单词</div></div>`;
+
+  const newLeft = Math.max(0, (t.daily_new || 0) - (t.new_done || 0));
+  $("#btn-daily").textContent = `今日学习：新词 ${newLeft} · 复习 ${t.review_due || 0}`;
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
@@ -245,8 +250,10 @@ async function loadHome() {
 }
 
 $("#btn-daily").addEventListener("click", () => {
-  if (prog.dailyDate === todayStr() && prog.dailyDone) { toast("今日挑战已完成，明天再来"); switchTab("quiz"); return; }
-  startQuiz({ level: "N5", count: 3, daily: true });
+  flash.mode = "study";
+  $$("#flash-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === "study"));
+  flash.items = [];
+  switchTab("flashcard");
 });
 $("#btn-lesson-continue").addEventListener("click", async () => {
   try {
@@ -478,21 +485,46 @@ function completeLesson(slug) {
 }
 
 // ── 单词闪卡 ──────────────────────────────────────────────────────────────
-const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel };
+const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study" };
+
+async function postReview(cardId, rating) {
+  await api("/api/study/review", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ card_id: cardId, rating }),
+  });
+}
 
 async function loadFlash(restart = false) {
   if (!restart && flash.items.length) { return; }
   $$("#flash-level button").forEach(x => x.classList.toggle("active", x.dataset.level === flash.level));
-  $("#flash-area").innerHTML = `<div class="empty">正在抽取卡片……</div>`;
-  const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
-  flash.items = data.items; flash.idx = 0; flash.know = 0; flash.forgot = 0; flash.flipped = false;
+  $("#flash-area").innerHTML = `<div class="empty">正在加载……</div>`;
+  let items;
+  if (flash.mode === "study") {
+    const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
+    const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=10`);
+    items = [...review.items, ...newc.items];
+  } else {
+    const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
+    items = data.items;
+  }
+  flash.items = items; flash.idx = 0; flash.know = 0; flash.forgot = 0; flash.flipped = false;
   renderFlash();
 }
+$("#flash-mode").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  flash.mode = b.dataset.mode;
+  $$("#flash-mode button").forEach(x => x.classList.toggle("active", x === b));
+  flash.items = [];
+  loadFlash(true);
+});
 $("#flash-level").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   flash.level = b.dataset.level;
   $$("#flash-level button").forEach(x => x.classList.toggle("active", x === b));
+  flash.items = [];
   loadFlash(true);
 });
 $("#flash-restart").addEventListener("click", () => loadFlash(true));
@@ -500,6 +532,17 @@ $("#flash-restart").addEventListener("click", () => loadFlash(true));
 function renderFlash() {
   const area = $("#flash-area");
   if (flash.idx >= flash.items.length) {
+    if (flash.items.length === 0) {
+      area.innerHTML = `<div class="result-card">
+        <img src="${MASCOT("delighted")}" alt="">
+        <h3>${flash.mode === "study" ? "今日学习完成！" : "这里还没有卡片"}</h3>
+        <p>${flash.mode === "study" ? "新词学完、复习也做完了。休息一下，明天再来～" : "换一个等级试试。"}</p>
+        <div class="result-actions"><button class="primary" id="flash-again">再学一轮</button></div>
+      </div>`;
+      $("#flash-again").onclick = () => loadFlash(true);
+      $("#flash-progress-text").textContent = "";
+      return;
+    }
     const acc = Math.round((flash.know / flash.items.length) * 100);
     const img = acc >= 70 ? "delighted" : acc >= 40 ? "cheerful" : "sheepish";
     area.innerHTML = `<div class="result-card">
@@ -550,15 +593,23 @@ function renderFlash() {
   </div>`;
   const card = $("#flashcard");
   card.addEventListener("click", () => { card.classList.toggle("flipped"); flash.flipped = true; });
-  $("#flash-forgot").addEventListener("click", () => {
+  $("#flash-forgot").addEventListener("click", async () => {
     flash.forgot++;
-    recordAnswer(false, { key: "vocab:" + v.word, title: v.word, detail: v.meanings_zh || "" });
+    if (flash.mode === "study" && v.card_id) {
+      try { await postReview(v.card_id, 1); } catch {}
+    } else {
+      recordAnswer(false, { key: "vocab:" + v.word, title: v.word, detail: v.meanings_zh || "" });
+    }
     flash.idx++; renderFlash();
   });
-  $("#flash-know").addEventListener("click", () => {
+  $("#flash-know").addEventListener("click", async () => {
     flash.know++;
-    recordAnswer(true);
-    addXp(2);
+    if (flash.mode === "study" && v.card_id) {
+      try { await postReview(v.card_id, 3); } catch {}
+    } else {
+      recordAnswer(true);
+      addXp(2);
+    }
     flash.idx++; renderFlash();
   });
 }
@@ -1086,13 +1137,18 @@ async function loadSettings() {
       dictState.level = state.defaultLevel; dictState.items = [];
       toast(`默认等级已设为 ${state.defaultLevel}`);
     });
-    $("#progress-reset").addEventListener("click", () => {
-      if (!confirm("确定重置所有学习进度（XP、打卡、通关、错题本）吗？此操作不可撤销。")) return;
-      localStorage.removeItem(PKEY);
-      prog = loadProg();
-      saveProg();
-      renderMistakes();
-      toast("学习进度已重置");
+    $("#progress-reset").addEventListener("click", async () => {
+      if (!confirm("确定重置所有学习进度（卡片、复习记录、打卡）吗？此操作不可撤销。")) return;
+      try {
+        await api("/api/study/reset", { method: "POST" });
+        localStorage.removeItem(PKEY);
+        prog = loadProg();
+        saveProg();
+        renderMistakes();
+        toast("学习进度已重置");
+      } catch (e) {
+        toast(`重置失败：${e.message}`);
+      }
     });
     $("#settings-autoplay").addEventListener("change", () => {
       state.autoPlay = $("#settings-autoplay").checked;

@@ -132,6 +132,35 @@ CREATE TABLE IF NOT EXISTS lesson (
     source TEXT
 );
 
+CREATE TABLE IF NOT EXISTS card (
+    id INTEGER PRIMARY KEY,
+    item_type TEXT NOT NULL DEFAULT 'vocab',
+    item_id INTEGER NOT NULL,
+    state INTEGER NOT NULL DEFAULT 1,   -- FSRS State: 1=Learning 2=Review 3=Relearning
+    step INTEGER NOT NULL DEFAULT 0,
+    stability REAL,
+    difficulty REAL,
+    due TEXT,
+    last_review TEXT,
+    UNIQUE(item_type, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_card_due ON card(due);
+
+CREATE TABLE IF NOT EXISTS review_log (
+    id INTEGER PRIMARY KEY,
+    card_id INTEGER NOT NULL,
+    rating INTEGER NOT NULL,            -- 1=Again 2=Hard 3=Good 4=Easy
+    reviewed_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_review_card ON review_log(card_id);
+
+CREATE TABLE IF NOT EXISTS daily_log (
+    date TEXT PRIMARY KEY,              -- YYYY-MM-DD
+    new_cards INTEGER NOT NULL DEFAULT 0,
+    review_cards INTEGER NOT NULL DEFAULT 0,
+    studied INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT

@@ -23,7 +23,7 @@
       - **书中剧场** 14 课（`book-ch01`~`book-ch14`，改编自《超好笑！我是日语学习书》，全为 N5）
       - 6 个角色均衡出场（阿罗娜/普拉娜/伊吹/爱丽丝/柚子/圣娅，台词各约占 16%），名字与日语名（アロナ・プラナ・イブキ・アリス・ユズ・セイア）与音色一一对应；默认语音角色为普拉娜 `plana`
       - 书中剧场基于对原书扫描版的 **OCR 实际内容**（`ai_data/processed/book_ocr/`，EasyOCR 日文模型）生成，改编自各章真实「实战会话」，脚本 `scripts/gen_book_lessons.py` + `scripts/ocr_book.py`
-    - **单词闪卡**（N5–N1 全部等级；翻转卡片、角色朗读、会/不会、例句中文）
+    - **单词闪卡**（N5–N1；「今日学习」= SRS 复习队列，「自由练习」= 随机浏览；翻转卡片、角色朗读、例句中文）
     - **选择测验**（N5–N1；词义 / 词形 / 读音 4 选 1，答对角色表情反馈，错题入错题本）
     - **听写时间**（N5–N1；听角色发音写假名或罗马音）
     - **助词填空**（从例句挖空 は・が・を・に…）
@@ -32,7 +32,11 @@
   - 进度（XP、连续打卡、通关、错题本、每日挑战）存在浏览器 localStorage
   - 音频**有缓存**：`data/audio/tts/<音色>/<sha1(音色+文本)>.wav`，同一文本 + 音色只合成一次；短文本自动补句号提升稳定性
   - N5–N1 全部 7808 个词汇释义已清洗为纯中文短释义（并带中文词性），约 1.38 万条例句全部补中文翻译；N5–N1 语法 526 条全部有中文讲解
-- [ ] 阶段 3：完整 SRS/每日任务（当前为轻量本地进度，后续做服务端 SRS 与学习计划）
+- [x] **阶段 3：学习引擎**（FSRS 间隔重复 + 每日计划 + 统计，服务端 SQLite 持久化）
+  - 单词卡片用 **FSRS** 算法调度（`fsrs` 库），闪卡「今日学习」模式按记忆曲线安排复习
+  - 首页「今日任务」：每天新词 + 到期复习；统计：连续打卡 / 累计复习 / 正确率 / 学习中单词
+  - 进度存 `data/jp.db` 的 `card` / `review_log` / `daily_log` 表（换浏览器不丢）
+  - 设置页「重置进度」清空学习记录
 - [ ] 阶段 5：Telegram 机器人（需新建 bot token）
 - [ ] AI 辅导 / 意图识别（判断学习、改计划等）
 
@@ -52,6 +56,7 @@ jp_learning restart  # 重启
 
 > - `jp_learning` 命令来自 `bin/jp_learning`；首次使用先 `export PATH="$PWD/bin:$PATH"`（或写入 `~/.bashrc`，见下）。
 > - Web 默认地址 http://127.0.0.1:8765 ；首次请求某个音色会加载模型（约 1~6 秒），结果自动缓存到 `data/audio/`；试听样本在 `data/tts_samples/`。
+> - Python 依赖（Web 后端 + SRS）：`uv pip install --python .venv/bin/python fastapi "uvicorn[standard]" jinja2 pyyaml httpx python-dotenv readmdict python-lzo fsrs`（`fsrs` 用于间隔重复调度）。
 
 ## 服务管理（jp_learning 命令）
 
