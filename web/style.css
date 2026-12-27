@@ -609,3 +609,9 @@ button.primary.small { padding: 5px 12px; font-size: 13px; }
   font-size: 14px; white-space: pre-wrap; word-break: break-word;
 }
 .ask-answer .ask-answer-text { line-height: 1.7; }
+.ask-select-hint {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%); z-index: 95;
+  background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 999px;
+  font-size: 14px; box-shadow: var(--shadow);
+}
+body.ask-selecting [data-ask] { outline: 2px dashed var(--pink); outline-offset: 2px; cursor: pointer; }

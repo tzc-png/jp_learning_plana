@@ -45,6 +45,31 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+# 对话上下文轮数（一次问答 = 一轮，超出后丢弃最旧对话）
+CHAT_CONTEXT_DEFAULT = 20
+CHAT_CONTEXT_MIN, CHAT_CONTEXT_MAX = 1, 50
+
+
+def get_chat_context(con) -> int:
+    row = con.execute("SELECT value FROM meta WHERE key='chat_context'").fetchone()
+    try:
+        v = int(row["value"]) if row and row["value"] else CHAT_CONTEXT_DEFAULT
+    except (TypeError, ValueError):
+        v = CHAT_CONTEXT_DEFAULT
+    return max(CHAT_CONTEXT_MIN, min(v, CHAT_CONTEXT_MAX))
+
+
+def set_chat_context(con, n: int) -> int:
+    v = max(CHAT_CONTEXT_MIN, min(int(n), CHAT_CONTEXT_MAX))
+    con.execute(
+        "INSERT INTO meta(key, value) VALUES('chat_context', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(v),),
+    )
+    con.commit()
+    return v
+
+
 def list_messages(con, character: str) -> list[dict]:
     rows = con.execute(
         "SELECT id, role, content, created_at FROM chat_message WHERE character=? ORDER BY id",
@@ -73,7 +98,7 @@ def send(con, character: str, level: str, message: str) -> dict:
     if len(message) > 1000:
         raise ValueError("消息太长了（最多 1000 字）")
 
-    history = list_messages(con, character)[-20:]
+    history = list_messages(con, character)[-(get_chat_context(con) * 2):]
     msgs = [{"role": "system", "content": system_prompt(character, level)}]
     msgs += [{"role": r["role"], "content": r["content"]} for r in history]
     msgs.append({"role": "user", "content": message})

@@ -384,7 +384,7 @@ async function renderLessonList() {
   $("#lesson-count").textContent = `共 ${list.length} 课`;
   if (!list.length) { $("#lesson-list").innerHTML = `<div class="empty">这个分类下暂时还没有课程</div>`; return; }
   $("#lesson-list").innerHTML = list.map((l, i) => `
-    <button class="lesson-card" data-slug="${esc(l.slug)}">
+    <button class="lesson-card" data-slug="${esc(l.slug)}" data-ask="${esc(`小剧场《${l.title}》（等级 ${l.level || "N5"}，主题：${l.topic || ""}）`)}">
       ${prog.lessons && prog.lessons[l.slug] ? `<span class="done-badge">已通关</span>` : ""}
       <div class="lesson-no">LESSON ${String(i + 1).padStart(2, "0")} <span class="pos-tag lv">${esc(l.level || "N5")}</span>${String(l.source || "").startsWith("book") ? ' <span class="pos-tag lv">书本情景改编</span>' : ""} · ${esc(l.topic || "")}</div>
       <h3>${esc(l.title)}</h3>
@@ -1148,7 +1148,7 @@ function renderVocabCard(v) {
       </div>
       ${audioBtn(ex.ja || "")}
     </div>`).join("");
-  return `<div class="card">
+  return `<div class="card" data-ask="${esc(`单词：${v.word}（${v.reading || ""}）＝ ${v.meanings_zh || ""}`)}">
     <div class="card-head">
       <span class="word jp">${esc(v.word)}</span>
       <span class="reading jp">${esc(v.reading || "")}</span>
@@ -1214,7 +1214,7 @@ async function loadGrammar() {
         </div>
         ${audioBtn(ex.ja || "")}
       </div>`).join("");
-    return `<div class="card">
+    return `<div class="card" data-ask="${esc(`语法：${g.pattern}（${g.meaning_zh || g.meaning_en || ""}）`)}">
       <div class="card-head">
         <span class="grammar-pattern jp">${esc(g.pattern)}</span>
         ${g.romaji ? `<span class="reading">${esc(g.romaji)}</span>` : ""}
@@ -1290,7 +1290,7 @@ async function loadTextbookLessons(book) {
   if (!b) return;
   $("#textbook-count").textContent = `共 ${b.lessons.length} 课`;
   $("#textbook-lesson").innerHTML = b.lessons.map(l => `
-    <div class="card tb-lesson" data-no="${l.lesson_no}">
+    <div class="card tb-lesson" data-no="${l.lesson_no}" data-ask="${esc(`课本《${l.title || ""}》第 ${l.lesson_no} 课（${b.level}）`)}">
       <div class="card-head">
         <span class="lesson-no">第 ${l.lesson_no} 課</span>
         <span class="jp" style="font-size:16px;font-weight:700">${esc(l.title || "（未整理）")}</span>
@@ -1333,7 +1333,7 @@ async function doDictSearch() {
     const data = await api(`/api/dict?q=${encodeURIComponent(q)}&limit=20`);
     if (!data.items.length) { $("#dict-result").innerHTML = `<div class="empty">未找到「${esc(q)}」</div>`; return; }
     $("#dict-result").innerHTML = `<div class="card">` + data.items.map(d => `
-      <div class="dict-entry">
+      <div class="dict-entry" data-ask="${esc(`词典：${d.headword}（${d.reading || ""}）`)}">
         <div class="card-head">
           <span class="word jp">${esc(d.headword)}</span>
           ${d.reading && d.reading !== d.headword ? `<span class="reading jp">${esc(d.reading)}</span>` : ""}
@@ -1358,7 +1358,7 @@ async function loadPhrases() {
   const data = await api(`/api/phrases?q=${encodeURIComponent(q)}`);
   if (!data.length) { $("#phrase-list").innerHTML = `<div class="empty">没有找到</div>`; return; }
   $("#phrase-list").innerHTML = data.map(p => `
-    <div class="card">
+    <div class="card" data-ask="${esc(`口语：${p.ja}（${p.zh || ""}）`)}">
       <div class="card-head">
         <span class="word jp">${esc(p.ja)}</span>
         ${audioBtn(p.ja, "push")}
@@ -2142,6 +2142,19 @@ async function loadSettings() {
     bindDailyCount("#settings-daily-quiz", "#settings-daily-quiz-save", "daily_quiz", "每日单词测验题数", 1, 30);
     bindDailyCount("#settings-daily-grammar-quiz", "#settings-daily-grammar-quiz-save", "daily_grammar_quiz", "每日语法测验题数", 1, 30);
     bindDailyCount("#settings-daily-dictation", "#settings-daily-dictation-save", "daily_dictation", "每日听写题数", 1, 30);
+    $("#settings-chat-context-save").addEventListener("click", async () => {
+      const raw = Number($("#settings-chat-context").value);
+      if (!Number.isFinite(raw) || raw < 1 || raw > 50) { toast("请输入 1–50 之间的数字"); return; }
+      try {
+        const r = await api("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ chat_context: Math.round(raw) }),
+        });
+        $("#settings-chat-context").value = r.chat_context;
+        toast(`对话上下文已设为 ${r.chat_context} 轮`);
+      } catch (e) { toast(`保存失败：${errMsg(e)}`); }
+    });
   }
   let names = [];
   try { names = Object.keys(await api("/api/voices")); } catch {}
@@ -2158,6 +2171,7 @@ async function loadSettings() {
     $("#settings-daily-quiz").value = s.daily_quiz;
     $("#settings-daily-grammar-quiz").value = s.daily_grammar_quiz;
     $("#settings-daily-dictation").value = s.daily_dictation;
+    $("#settings-chat-context").value = s.chat_context;
     dailyCounts.quiz = s.daily_quiz || 8;
     dailyCounts.grammar_quiz = s.daily_grammar_quiz || 8;
     dailyCounts.dictation = s.daily_dictation || 8;
@@ -2263,6 +2277,7 @@ function captureAskContext() {
   }
   return out.join("\n");
 }
+let askSelecting = false;
 function openAsk() {
   $("#ask-context").textContent = captureAskContext() || "（当前页面没有可捕获的上下文）";
   $("#ask-answer").classList.add("hidden");
@@ -2272,6 +2287,26 @@ function openAsk() {
 }
 function closeAsk() {
   $("#ask-overlay").classList.add("hidden");
+}
+function startAskSelection() {
+  closeAsk();
+  askSelecting = true;
+  document.body.classList.add("ask-selecting");
+  $("#ask-select-hint").classList.remove("hidden");
+}
+function cancelAskSelection() {
+  askSelecting = false;
+  document.body.classList.remove("ask-selecting");
+  $("#ask-select-hint").classList.add("hidden");
+}
+function finishAskSelection(context) {
+  cancelAskSelection();
+  if (!context) return;
+  $("#ask-context").textContent = context;
+  $("#ask-answer").classList.add("hidden");
+  $("#ask-answer").innerHTML = "";
+  $("#ask-overlay").classList.remove("hidden");
+  setTimeout(() => $("#ask-input").focus(), 0);
 }
 async function submitAsk() {
   const question = $("#ask-input").value.trim();
@@ -2299,11 +2334,20 @@ $("#ask-fab").addEventListener("click", openAsk);
 $("#ask-close").addEventListener("click", closeAsk);
 $("#ask-overlay").addEventListener("click", (e) => { if (e.target === $("#ask-overlay")) closeAsk(); });
 $("#ask-submit").addEventListener("click", submitAsk);
+$("#ask-manual").addEventListener("click", startAskSelection);
 $("#ask-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitAsk(); }
 });
+document.addEventListener("click", (e) => {
+  if (!askSelecting) return;
+  const el = e.target.closest("[data-ask]");
+  if (el) { e.preventDefault(); e.stopPropagation(); finishAskSelection(el.dataset.ask); }
+}, true);
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("#ask-overlay").classList.contains("hidden")) closeAsk();
+  if (e.key === "Escape") {
+    if (askSelecting) cancelAskSelection();
+    else if (!$("#ask-overlay").classList.contains("hidden")) closeAsk();
+  }
 });
 
 // ── 启动 ──────────────────────────────────────────────────────────────────

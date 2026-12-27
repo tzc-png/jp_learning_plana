@@ -443,6 +443,17 @@
 
         <div class="setting-row">
           <div class="setting-label">
+            <strong>对话上下文</strong>
+            <span class="hint">角色对话时携带最近多少轮（一次问答 = 1 轮，默认 20 轮），超出后自动丢弃最旧对话</span>
+          </div>
+          <div class="settings-inline">
+            <input type="number" id="settings-chat-context" min="1" max="50" step="1">
+            <button id="settings-chat-context-save" class="ghost small">保存</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
             <strong>学习进度</strong>
             <span class="hint">清空 SRS 卡片、复习记录、打卡、晋级考核（浏览器本地的 XP/错题本也一并清空）</span>
           </div>
@@ -481,11 +492,13 @@
     </div>
     <textarea id="ask-input" rows="3" placeholder="输入你的问题，例如：这里的「に」为什么用に而不是で？"></textarea>
     <div class="ask-actions">
+      <button id="ask-manual" class="ghost">手动选择位置</button>
       <button id="ask-submit" class="primary">提问</button>
     </div>
     <div id="ask-answer" class="ask-answer hidden"></div>
   </div>
 </div>
+<div id="ask-select-hint" class="ask-select-hint hidden">点击要提问的内容（一节课 / 一个单词 / 一个语法点 / 一课等），或按 Esc 取消</div>
 <script src="/static/app.js"></script>
 </body>
 </html>

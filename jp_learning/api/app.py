@@ -1187,6 +1187,7 @@ class SettingsReq(BaseModel):
     daily_quiz: int | None = None
     daily_grammar_quiz: int | None = None
     daily_dictation: int | None = None
+    chat_context: int | None = None
 
 
 @app.get("/api/settings")
@@ -1199,6 +1200,7 @@ def get_settings():
             "daily_quiz": srs.get_daily_count(con, "quiz"),
             "daily_grammar_quiz": srs.get_daily_count(con, "grammar_quiz"),
             "daily_dictation": srs.get_daily_count(con, "dictation"),
+            "chat_context": chat.get_chat_context(con),
         }
     finally:
         con.close()
@@ -1218,12 +1220,15 @@ def set_settings(req: SettingsReq):
             srs.set_daily_count(con, "grammar_quiz", req.daily_grammar_quiz)
         if req.daily_dictation is not None:
             srs.set_daily_count(con, "dictation", req.daily_dictation)
+        if req.chat_context is not None:
+            chat.set_chat_context(con, req.chat_context)
         return {
             "daily_new": srs.get_daily_new(con),
             "daily_new_grammar": srs.get_daily_new(con, "grammar"),
             "daily_quiz": srs.get_daily_count(con, "quiz"),
             "daily_grammar_quiz": srs.get_daily_count(con, "grammar_quiz"),
             "daily_dictation": srs.get_daily_count(con, "dictation"),
+            "chat_context": chat.get_chat_context(con),
         }
     finally:
         con.close()
