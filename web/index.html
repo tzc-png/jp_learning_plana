@@ -18,13 +18,12 @@
   <nav class="tabs" id="tabs">
     <button data-tab="home" class="active">小课堂</button>
     <button data-tab="lessons">小剧场</button>
-    <button data-tab="chat">对话</button>
-    <button data-tab="stages">阶段</button>
     <button data-tab="flashcard">单词卡</button>
-    <button data-tab="quiz">测验</button>
     <button data-tab="dictation">听写</button>
     <button data-tab="grammar">语法</button>
-    <button data-tab="kana">五十音</button>
+    <button data-tab="quiz">小测验</button>
+    <button data-tab="chat">对话</button>
+    <button data-tab="stages">阶段</button>
     <button data-tab="library">资料库</button>
     <button data-tab="speak">朗读</button>
     <button data-tab="settings">设置</button>
@@ -229,18 +228,6 @@
     <div id="grammar-area"></div>
   </section>
 
-  <!-- 五十音 -->
-  <section id="view-kana" class="view">
-    <div class="toolbar">
-      <div class="seg" id="kana-script">
-        <button data-script="hiragana" class="active">平假名</button>
-        <button data-script="katakana">片假名</button>
-      </div>
-      <span class="hint">清音・浊音・半浊音・拗音对照</span>
-    </div>
-    <div id="kana-content"></div>
-  </section>
-
   <!-- 资料库 -->
   <section id="view-library" class="view">
     <div class="toolbar">
@@ -248,6 +235,7 @@
         <button data-lib="vocab" class="active">单词表</button>
         <button data-lib="grammar">语法</button>
         <button data-lib="textbook">课本</button>
+        <button data-lib="kana">五十音</button>
         <button data-lib="dict">词典</button>
         <button data-lib="phrases">口语</button>
       </div>
@@ -271,7 +259,7 @@
 
     <div id="lib-grammar" class="lib-pane">
       <div class="toolbar">
-        <div class="seg" id="grammar-level">
+        <div class="seg" id="lib-grammar-level">
           <button data-level="N5" class="active">N5</button>
           <button data-level="N4">N4</button>
           <button data-level="N3">N3</button>
@@ -290,6 +278,17 @@
         <span class="hint" id="textbook-count"></span>
       </div>
       <div id="textbook-lesson" class="card-list"></div>
+    </div>
+
+    <div id="lib-kana" class="lib-pane">
+      <div class="toolbar">
+        <div class="seg" id="kana-script">
+          <button data-script="hiragana" class="active">平假名</button>
+          <button data-script="katakana">片假名</button>
+        </div>
+        <span class="hint">清音・浊音・半浊音・拗音对照</span>
+      </div>
+      <div id="kana-content"></div>
     </div>
 
     <div id="lib-dict" class="lib-pane">

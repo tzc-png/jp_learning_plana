@@ -27,8 +27,8 @@ const state = {
   defaultLevel: localStorage.getItem("jp_default_level") || "N5",
   autoPlay: localStorage.getItem("jp_auto_play") !== "0",
   kanaScript: "hiragana",
-  vocabLevel: "N5", vocabPage: 0, vocabLimit: 40, vocabQ: "",
-  grammarLevel: "N5", grammarQ: "",
+  vocabLevel: localStorage.getItem("jp_default_level") || "N5", vocabPage: 0, vocabLimit: 40, vocabQ: "",
+  grammarLevel: localStorage.getItem("jp_default_level") || "N5", grammarQ: "",
   libLoaded: false,
   lessonLevel: "ALL",
   lessonSource: "self",
@@ -206,7 +206,7 @@ async function initVoices() {
 // ── 标签切换 ──────────────────────────────────────────────────────────────
 const loaders = {
   home: loadHome, lessons: loadLessons, flashcard: loadFlash, quiz: loadQuiz,
-  dictation: loadDictation, particles: loadParticles, grammar: loadGrammarTab, kana: loadKana,
+  dictation: loadDictation, particles: loadParticles, grammar: loadGrammarTab,
   library: loadLibrary, speak: loadSpeak, settings: loadSettings, chat: loadChat, stages: loadStages,
 };
 function switchTab(name) {
@@ -221,7 +221,9 @@ $("#tabs").addEventListener("click", (e) => {
 });
 document.addEventListener("click", (e) => {
   const g = e.target.closest("[data-goto]");
-  if (g) switchTab(g.dataset.goto);
+  if (!g) return;
+  if (g.dataset.lib) openLibraryTab(g.dataset.lib);
+  else switchTab(g.dataset.goto);
 });
 
 // ── 首页 ──────────────────────────────────────────────────────────────────
@@ -284,18 +286,18 @@ async function loadHome() {
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
-    { tab: "chat", icon: "话", cls: "sky", t: "对话学习", d: "和角色用日语聊天" },
-    { tab: "stages", icon: "阶", cls: "sun", t: "学习阶段", d: "N5→N1 晋级考核" },
     { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "认读单词：看词想读音和意思" },
-    { tab: "quiz", icon: "?", cls: "sky", t: "选择测验", d: "词义・读音 4 选 1" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
     { tab: "grammar", icon: "法", cls: "green", t: "语法", d: "语法卡 + 语法选择测验" },
-    { tab: "kana", icon: "あ", cls: "pink", t: "五十音图", d: "平假名 / 片假名对照" },
-    { tab: "library", icon: "典", cls: "purple", t: "资料库", d: "单词表・语法・词典・口语" },
+    { tab: "quiz", icon: "?", cls: "sky", t: "小测验", d: "单词选择题：词义・读音 4 选 1" },
+    { tab: "chat", icon: "话", cls: "sky", t: "对话学习", d: "和角色用日语聊天" },
+    { tab: "stages", icon: "阶", cls: "sun", t: "学习阶段", d: "N5→N1 晋级考核" },
+    { tab: "library", icon: "典", cls: "purple", t: "资料库", d: "单词表・语法・课本・五十音・词典・口语" },
+    { tab: "library", lib: "kana", icon: "あ", cls: "pink", t: "五十音图", d: "平假名 / 片假名对照" },
     { tab: "speak", icon: "声", cls: "sky", t: "朗读测试", d: "角色音色读日语" },
   ];
   $("#mode-grid").innerHTML = modes.map(m => `
-    <button class="mode-card ${m.soon ? "soon" : ""}" ${m.tab ? `data-goto="${m.tab}"` : "disabled"}>
+    <button class="mode-card ${m.soon ? "soon" : ""}" ${m.tab ? `data-goto="${m.tab}"${m.lib ? ` data-lib="${m.lib}"` : ""}` : "disabled"}>
       ${m.badge ? `<span class="badge">${esc(m.badge)}</span>` : (m.soon ? `<span class="badge">装修中</span>` : "")}
       <span class="mode-icon ${m.cls}">${esc(m.icon)}</span>
       <span><span class="t">${esc(m.t)}</span><br><span class="d">${esc(m.d)}</span></span>
@@ -606,7 +608,7 @@ function renderFlash() {
       <p>记住了 ${flash.know} / ${flash.items.length} 张（${acc}%）</p>
       <div class="result-actions">
         <button class="primary" id="flash-again">再来一组</button>
-        <button class="ghost" id="flash-to-quiz">去测验检验一下</button>
+        <button class="ghost" id="flash-to-quiz">去小测验检验一下</button>
       </div>
     </div>`;
     $("#flash-again").onclick = () => loadFlash(true);
@@ -1008,11 +1010,27 @@ $("#kana-script").addEventListener("click", (e) => {
   loadKana();
 });
 
-// ── 资料库（单词表 / 语法 / 词典 / 口语） ──────────────────────────────────
-const libLoaders = { vocab: loadVocab, grammar: loadGrammar, textbook: loadTextbook, dict: () => {}, phrases: loadPhrases };
+// ── 资料库（单词表 / 语法 / 课本 / 五十音 / 词典 / 口语） ────────────────────
+const libLoaders = { vocab: loadVocab, grammar: loadGrammar, textbook: loadTextbook, kana: loadKana, dict: () => {}, phrases: loadPhrases };
 let libBound = false;
+let libPending = null;
+function activateLibTab(lib) {
+  $$("#lib-tabs button").forEach(x => x.classList.toggle("active", x.dataset.lib === lib));
+  $$(".lib-pane").forEach(p => p.classList.toggle("active", p.id === `lib-${lib}`));
+  if (libLoaders[lib]) libLoaders[lib]();
+}
+function openLibraryTab(lib) {
+  libPending = lib;
+  switchTab("library");
+}
 function loadLibrary() {
   if (state.libLoaded) {
+    if (libPending) {
+      const lib = libPending;
+      libPending = null;
+      activateLibTab(lib);
+      return;
+    }
     const active = $("#lib-tabs button.active");
     if (active && libLoaders[active.dataset.lib]) libLoaders[active.dataset.lib]();
     return;
@@ -1022,14 +1040,12 @@ function loadLibrary() {
     libBound = true;
     $("#lib-tabs").addEventListener("click", (e) => {
       const b = e.target.closest("button");
-      if (!b) return;
-      const lib = b.dataset.lib;
-      $$("#lib-tabs button").forEach(x => x.classList.toggle("active", x === b));
-      $$(".lib-pane").forEach(p => p.classList.toggle("active", p.id === `lib-${lib}`));
-      if (libLoaders[lib]) libLoaders[lib]();
+      if (b) activateLibTab(b.dataset.lib);
     });
   }
-  loadVocab();
+  const initial = libPending || ($("#lib-tabs button.active") && $("#lib-tabs button.active").dataset.lib) || "vocab";
+  libPending = null;
+  activateLibTab(initial);
 }
 
 function renderVocabCard(v) {
@@ -1056,6 +1072,7 @@ function renderVocabCard(v) {
 }
 
 async function loadVocab() {
+  $$("#vocab-level button").forEach(x => x.classList.toggle("active", x.dataset.level === state.vocabLevel));
   const params = new URLSearchParams({
     level: state.vocabLevel, q: state.vocabQ,
     limit: state.vocabLimit, offset: state.vocabPage * state.vocabLimit,
@@ -1092,6 +1109,7 @@ $("#vocab-search").addEventListener("input", (e) => {
 });
 
 async function loadGrammar() {
+  $$("#lib-grammar-level button").forEach(x => x.classList.toggle("active", x.dataset.level === state.grammarLevel));
   const params = new URLSearchParams({ level: state.grammarLevel, q: state.grammarQ, limit: 300 });
   const data = await api(`/api/grammar?${params}`);
   $("#grammar-count").textContent = `共 ${data.total} 条`;
@@ -1121,11 +1139,11 @@ async function loadGrammar() {
     </div>`;
   }).join("");
 }
-$("#grammar-level").addEventListener("click", (e) => {
+$("#lib-grammar-level").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   state.grammarLevel = b.dataset.level;
-  $$("#grammar-level button").forEach(x => x.classList.toggle("active", x === b));
+  $$("#lib-grammar-level button").forEach(x => x.classList.toggle("active", x === b));
   loadGrammar();
 });
 let grammarTimer = null;
@@ -1140,6 +1158,10 @@ const SOURCE_LABELS = { moji: "MOJi辞書", shindai: "新時代日漢辭典", ri
 const tbState = { books: [], book: localStorage.getItem("jp_tb_book") || "", loaded: false };
 async function loadTextbook() {
   if (tbState.loaded) {
+    if (!tbState.books.some(b => b.book === tbState.book)) {
+      const prefer = tbState.books.find(b => b.level === state.defaultLevel);
+      tbState.book = (prefer || tbState.books[0] || {}).book || "";
+    }
     renderTextbookBooks();
     if (tbState.book) loadTextbookLessons(tbState.book);
     return;
@@ -1156,7 +1178,10 @@ async function loadTextbook() {
     $("#textbook-lesson").innerHTML = `<div class="empty">课本还在整理中（OCR 进行中）</div>`;
     return;
   }
-  if (!tbState.books.some(b => b.book === tbState.book)) tbState.book = tbState.books[0].book;
+  if (!tbState.books.some(b => b.book === tbState.book)) {
+    const prefer = tbState.books.find(b => b.level === state.defaultLevel);
+    tbState.book = (prefer || tbState.books[0]).book;
+  }
   renderTextbookBooks();
   loadTextbookLessons(tbState.book);
 }
@@ -1183,7 +1208,8 @@ async function loadTextbookLessons(book) {
       </div>
       <div class="tb-content"></div>
     </div>`).join("");
-  $$("#textbook-lesson .tb-lesson").forEach(card => card.addEventListener("click", async () => {
+  $$("#textbook-lesson .tb-lesson").forEach(card => card.addEventListener("click", async (e) => {
+    if (e.target.closest("[data-speak], a")) return; // 点朗读/链接不折叠
     const no = card.dataset.no;
     const box = card.querySelector(".tb-content");
     if (card.classList.contains("open")) { card.classList.remove("open"); box.innerHTML = ""; return; }
@@ -1873,6 +1899,11 @@ async function loadSettings() {
       quizState.level = state.defaultLevel; quizState.items = [];
       dictState.level = state.defaultLevel; dictState.items = [];
       gramState.level = state.defaultLevel;
+      state.vocabLevel = state.defaultLevel;
+      state.grammarLevel = state.defaultLevel;
+      $$("#vocab-level button").forEach(x => x.classList.toggle("active", x.dataset.level === state.vocabLevel));
+      $$("#lib-grammar-level button").forEach(x => x.classList.toggle("active", x.dataset.level === state.grammarLevel));
+      tbState.book = ""; // 课本下次打开时按新的默认等级选册
       toast(`默认等级已设为 ${state.defaultLevel}`);
     });
     $("#progress-reset").addEventListener("click", async () => {
@@ -1965,5 +1996,7 @@ $("#speak-btn").addEventListener("click", async () => {
   await syncProgress();
   await initVoices();
   const hash = location.hash.replace("#", "");
-  if (hash && loaders[hash]) switchTab(hash); else loadHome();
+  if (hash === "kana") openLibraryTab("kana");
+  else if (hash && loaders[hash]) switchTab(hash);
+  else loadHome();
 })();
