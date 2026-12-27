@@ -313,10 +313,6 @@ async function loadHome() {
   $("#home-greeting").textContent = `${prefix}${GREETINGS[Math.floor(Math.random() * GREETINGS.length)]}`;
   $("#home-mascot").src = MASCOT(["cheerful", "neutral", "expectant", "like"][Math.floor(Math.random() * 4)]);
 
-  let totalLessons = 8;
-  try { totalLessons = (await api("/api/lessons")).length || 8; } catch {}
-  const doneLessons = Object.keys(prog.lessons || {}).length;
-
   let s = { streak: 0, total_reviews: 0, correct_rate: 0, learning: 0, review: 0, relearning: 0, grammar_learning: 0, grammar_review: 0, grammar_relearning: 0 };
   try { s = await api("/api/progress/stats"); } catch {}
   let t = { new_today: 0, daily_new: 10, new_pool: 0, review_due: 0, grammar_today: 0, grammar_daily_new: 5, grammar_review_due: 0, grammar_pool: 0 };
@@ -332,11 +328,11 @@ async function loadHome() {
 
   await dailyPending;
   let dailyTasks = [];
-  try { dailyTasks = (await api("/api/daily/today")).tasks || []; } catch {}
+  try { dailyTasks = (await api(`/api/daily/today?level=${state.defaultLevel}`)).tasks || []; } catch {}
   renderHomeDaily(dailyTasks);
 
   const modes = [
-    { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
+    { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法" },
     { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "单词卡认读 + 小测验（词义・读音 4 选 1）" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
     { tab: "grammar", icon: "法", cls: "green", t: "语法", d: "语法卡 + 语法选择测验" },
@@ -584,6 +580,17 @@ function applyVocabToolUI() {
   const cardPane = $("#vocab-card-pane"), quizPane = $("#vocab-quiz-pane");
   if (cardPane) cardPane.classList.toggle("active", vocabTool === "card");
   if (quizPane) quizPane.classList.toggle("active", vocabTool === "quiz");
+  const lv = vocabTool === "quiz" ? quizState.level : flash.level;
+  $$("#word-level button").forEach(x => x.classList.toggle("active", x.dataset.level === lv));
+  const labels = vocabTool === "card" ? ["今日学习", "自由练习"] : ["今日练习", "随机练习"];
+  const isToday = vocabTool === "quiz" ? quizState.mode === "today" : flash.mode === "study";
+  $$("#word-sub button").forEach((b, i) => {
+    b.textContent = labels[i];
+    b.classList.toggle("active", (b.dataset.sub === "today") === isToday);
+  });
+  const fp = $("#flash-progress-text"), qp = $("#quiz-progress-text");
+  if (fp) fp.classList.toggle("hidden", vocabTool !== "card");
+  if (qp) qp.classList.toggle("hidden", vocabTool !== "quiz");
 }
 function loadVocabTab() {
   applyVocabToolUI();
@@ -601,6 +608,31 @@ $("#vocab-tool").addEventListener("click", (e) => {
   vocabTool = b.dataset.tool;
   loadVocabTab();
 });
+$("#word-level").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const lv = b.dataset.level;
+  flash.level = lv;
+  quizState.level = lv;
+  applyVocabToolUI();
+  if (vocabTool === "quiz") startQuiz({ level: lv, count: 8, daily: false, mode: quizState.mode });
+  else { flash.items = []; loadFlash(true); }
+});
+$("#word-sub").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const today = b.dataset.sub === "today";
+  if (vocabTool === "quiz") {
+    quizState.mode = today ? "today" : "random";
+    applyVocabToolUI();
+    startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
+  } else {
+    flash.mode = today ? "study" : "free";
+    applyVocabToolUI();
+    flash.items = [];
+    loadFlash(true);
+  }
+});
 
 const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study" };
 
@@ -614,8 +646,7 @@ async function postReview(cardId, rating) {
 
 async function loadFlash(restart = false) {
   if (!restart && flash.items.length) { return; }
-  $$("#flash-level button").forEach(x => x.classList.toggle("active", x.dataset.level === flash.level));
-  $$("#flash-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === flash.mode));
+  applyVocabToolUI();
   $("#flash-area").innerHTML = `<div class="empty">正在加载……</div>`;
   let items;
   if (flash.mode === "study") {
@@ -629,23 +660,6 @@ async function loadFlash(restart = false) {
   flash.items = items; flash.idx = 0; flash.know = 0; flash.forgot = 0; flash.flipped = false;
   renderFlash();
 }
-$("#flash-mode").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  flash.mode = b.dataset.mode;
-  $$("#flash-mode button").forEach(x => x.classList.toggle("active", x === b));
-  flash.items = [];
-  loadFlash(true);
-});
-$("#flash-level").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  flash.level = b.dataset.level;
-  $$("#flash-level button").forEach(x => x.classList.toggle("active", x === b));
-  flash.items = [];
-  loadFlash(true);
-});
-$("#flash-restart").addEventListener("click", () => loadFlash(true));
 
 function renderFlash() {
   const area = $("#flash-area");
@@ -748,24 +762,6 @@ async function loadQuiz() {
   if (quizState.items.length || quizState.starting) return;
   await startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
 }
-$("#quiz-mode").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  quizState.mode = b.dataset.mode;
-  $$("#quiz-mode button").forEach(x => x.classList.toggle("active", x === b));
-  startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
-});
-$("#quiz-level").addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b || b.dataset.daily) return;
-  quizState.level = b.dataset.level;
-  $$("#quiz-level button:not([data-daily])").forEach(x => x.classList.toggle("active", x === b));
-  startQuiz({ level: quizState.level, count: 8, daily: false, mode: quizState.mode });
-});
-$("#quiz-restart").addEventListener("click", () => {
-  const count = quizState.daily ? 3 : 8;
-  startQuiz({ level: quizState.level, count, daily: quizState.daily, mode: quizState.mode });
-});
 
 async function startQuiz({ level, count, daily, mode = "today" }) {
   quizState.starting = true;
@@ -773,8 +769,7 @@ async function startQuiz({ level, count, daily, mode = "today" }) {
   applyVocabToolUI();
   quizState.level = level; quizState.daily = daily; quizState.mode = mode;
   quizState.items = []; quizState.idx = 0; quizState.correct = 0; quizState.answered = false;
-  $$("#quiz-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === mode));
-  $$("#quiz-level button:not([data-daily])").forEach(x => x.classList.toggle("active", !daily && x.dataset.level === level));
+  applyVocabToolUI();
   $("#quiz-area").innerHTML = `<div class="empty">正在出题……</div>`;
   try {
     const data = await api(`/api/quiz?level=${encodeURIComponent(level)}&count=${count}&mode=${encodeURIComponent(mode)}`);
@@ -1688,7 +1683,6 @@ $("#grammar-sub").addEventListener("click", (e) => {
   gramState.sub = b.dataset.sub;
   loadGrammarTab();
 });
-$("#grammar-restart").addEventListener("click", () => loadGrammarTab());
 
 async function startGrammarCards() {
   gramCard.items = []; gramCard.idx = 0; gramCard.known = 0; gramCard.forgot = 0;
@@ -1915,6 +1909,7 @@ async function loadSettings() {
       $$("#vocab-level button").forEach(x => x.classList.toggle("active", x.dataset.level === state.vocabLevel));
       $$("#lib-grammar-level button").forEach(x => x.classList.toggle("active", x.dataset.level === state.grammarLevel));
       tbState.book = ""; // 课本下次打开时按新的默认等级选册
+      applyVocabToolUI();
       toast(`默认等级已设为 ${state.defaultLevel}`);
     });
     $("#progress-reset").addEventListener("click", async () => {

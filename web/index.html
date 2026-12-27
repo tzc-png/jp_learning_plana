@@ -143,46 +143,23 @@
         <button data-tool="card" class="active">单词卡</button>
         <button data-tool="quiz">小测验</button>
       </div>
-    </div>
-    <div id="vocab-card-pane" class="vocab-pane active">
-      <div class="toolbar">
-        <div class="seg" id="flash-level">
-          <button data-level="N5" class="active">N5</button>
-          <button data-level="N4">N4</button>
-          <button data-level="N3">N3</button>
-          <button data-level="N2">N2</button>
-          <button data-level="N1">N1</button>
-        </div>
-        <div class="seg" id="flash-mode">
-          <button data-mode="study" class="active">今日学习</button>
-          <button data-mode="free">自由练习</button>
-        </div>
-        <span class="hint" id="flash-progress-text"></span>
-        <span class="spacer"></span>
-        <button id="flash-restart" class="ghost small">换一组</button>
+      <div class="seg" id="word-level">
+        <button data-level="N5" class="active">N5</button>
+        <button data-level="N4">N4</button>
+        <button data-level="N3">N3</button>
+        <button data-level="N2">N2</button>
+        <button data-level="N1">N1</button>
       </div>
-      <div id="flash-area"></div>
-    </div>
-    <div id="vocab-quiz-pane" class="vocab-pane">
-      <div class="toolbar">
-        <div class="seg" id="quiz-level">
-          <button data-level="N5" class="active">N5</button>
-          <button data-level="N4">N4</button>
-          <button data-level="N3">N3</button>
-          <button data-level="N2">N2</button>
-          <button data-level="N1">N1</button>
-          <button data-level="N5" data-daily="1" id="quiz-daily-opt" class="hidden"></button>
-        </div>
-        <div class="seg" id="quiz-mode">
-          <button data-mode="today" class="active">今日练习</button>
-          <button data-mode="random">随机练习</button>
-        </div>
-        <span class="hint" id="quiz-progress-text"></span>
-        <span class="spacer"></span>
-        <button id="quiz-restart" class="ghost small">再来一轮</button>
+      <div class="seg" id="word-sub">
+        <button data-sub="today" class="active">今日学习</button>
+        <button data-sub="free">自由练习</button>
       </div>
-      <div id="quiz-area"></div>
+      <span class="hint" id="flash-progress-text"></span>
+      <span class="hint hidden" id="quiz-progress-text"></span>
+      <span class="spacer"></span>
     </div>
+    <div id="vocab-card-pane" class="vocab-pane active"><div id="flash-area"></div></div>
+    <div id="vocab-quiz-pane" class="vocab-pane"><div id="quiz-area"></div></div>
   </section>
 
   <!-- 听写 -->
@@ -226,7 +203,6 @@
       </div>
       <span class="hint" id="grammar-progress-text"></span>
       <span class="spacer"></span>
-      <button id="grammar-restart" class="ghost small">换一组</button>
     </div>
     <div id="grammar-area"></div>
   </section>

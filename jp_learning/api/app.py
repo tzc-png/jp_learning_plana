@@ -1058,11 +1058,93 @@ class DailyTaskReq(BaseModel):
     total: int | None = None
 
 
+def _daily_defaults(con, level: str) -> dict[str, dict]:
+    """没有本地进度记录时，按当前等级和 SRS 状态估算各日常今日的计划数量（只读，不建卡）。"""
+    daily_v = srs.get_daily_new(con, "vocab")
+    daily_g = srs.get_daily_new(con, "grammar")
+
+    def new_queue(item_type: str, daily: int, n_cap: int) -> int:
+        table = "grammar" if item_type == "grammar" else "vocab"
+        unreviewed = con.execute(
+            f"SELECT COUNT(*) FROM card c JOIN {table} t ON t.id=c.item_id "
+            "WHERE c.item_type=? AND c.last_review IS NULL AND t.level=?",
+            (item_type, level),
+        ).fetchone()[0]
+        if item_type == "grammar":
+            pool = con.execute(
+                "SELECT COUNT(*) FROM grammar g WHERE g.level=? AND length(g.meaning_zh)>0 "
+                "AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='grammar' AND c.item_id=g.id)",
+                (level,),
+            ).fetchone()[0]
+        else:
+            pool = con.execute(
+                "SELECT COUNT(*) FROM vocab v WHERE v.level=? AND length(v.meanings_zh)>0 "
+                "AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)",
+                (level,),
+            ).fetchone()[0]
+        quota = max(0, daily - srs._new_assigned_today(con, level, item_type))
+        return min(n_cap, min(unreviewed, n_cap) + min(quota, pool))
+
+    v_due = srs.due_count(con, level, "vocab")
+    g_due = srs.due_count(con, level, "grammar")
+    v_newq = new_queue("vocab", daily_v, 10)
+    g_newq = new_queue("grammar", daily_g, 10)
+    # 今日练习（小测验/语法测验/听写）的队列上限分别是 20 / 20 / 30
+    v_quiz_new = new_queue("vocab", daily_v, 20)
+    g_quiz_new = new_queue("grammar", daily_g, 20)
+    v_targets = min(v_due, 20) + v_quiz_new
+    g_targets = min(g_due, 20) + g_quiz_new
+
+    due_rows = srs.due_cards(con, level=level, limit=30)
+    unrev_rows = srs._unreviewed_new(con, level, 30, "vocab")
+    quota_v = max(0, daily_v - srs._new_assigned_today(con, level, "vocab"))
+    take = max(0, min(30 - len(unrev_rows), quota_v))
+    pool_rows = _rows(
+        con,
+        "SELECT reading FROM vocab v WHERE v.level=? AND length(v.meanings_zh)>0 "
+        "AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id) "
+        "ORDER BY v.id LIMIT ?",
+        (level, take),
+    ) if take > 0 else []
+    readings = set()
+    for r in list(due_rows) + list(unrev_rows) + list(pool_rows):
+        rd = r.get("reading") or ""
+        if 3 <= len(rd) <= 8 and re.search(r"[ぁ-ん]", rd):
+            readings.add(rd)
+    dict_total = min(8, len(readings))
+
+    return {
+        "vocab_card": {"total": min(v_due, 20) + v_newq, "done_if_zero": True},
+        "vocab_review": {"total": min(v_due, 20), "done_if_zero": True},
+        "vocab_quiz": {"total": min(8, v_targets), "done_if_zero": True},
+        "grammar_card": {"total": min(g_due, 20) + g_newq, "done_if_zero": True},
+        "grammar_review": {"total": min(g_due, 20), "done_if_zero": True},
+        "grammar_quiz": {"total": min(8, g_targets), "done_if_zero": True},
+        "dictation": {"total": dict_total, "done_if_zero": True},
+    }
+
+
 @app.get("/api/daily/today")
-def daily_today():
+def daily_today(level: str = "N5"):
     con = _db()
     try:
-        return {"tasks": user_progress.today_tasks(con)}
+        tasks = user_progress.today_tasks(con)
+        defaults = _daily_defaults(con, level)
+        for t in tasks:
+            if t["done"]:
+                continue
+            d = defaults.get(t["task"], {})
+            total = d.get("total", 0)
+            prog = t["progress"]
+            if prog and prog.get("total", 0) <= 0:
+                prog = None
+                t["progress"] = None
+            if prog is None:
+                if d.get("done_if_zero") and total <= 0:
+                    t["done"] = True
+                elif total > 0:
+                    t["progress"] = {"cur": 0, "total": total}
+        return {"tasks": tasks}
     finally:
         con.close()
 
