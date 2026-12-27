@@ -628,7 +628,7 @@ $("#word-sub").addEventListener("click", (e) => {
   else loadFlash();
 });
 
-const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study", cache: {} };
+const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study", cache: {}, loading: false };
 
 async function postReview(cardId, rating) {
   await api("/api/study/review", {
@@ -640,6 +640,7 @@ async function postReview(cardId, rating) {
 
 function flashCacheKey() { return `${flash.mode}|${flash.level}`; }
 async function loadFlash(restart = false) {
+  if (flash.loading) return;
   const key = flashCacheKey();
   if (restart) delete flash.cache[key];
   const cached = flash.cache[key];
@@ -649,20 +650,27 @@ async function loadFlash(restart = false) {
     renderFlash();
     return;
   }
-  applyVocabToolUI();
-  $("#flash-area").innerHTML = `<div class="empty">正在加载……</div>`;
-  let items;
-  if (flash.mode === "study") {
-    const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
-    const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=10`);
-    items = [...review.items, ...newc.items];
-  } else {
-    const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
-    items = data.items;
+  flash.loading = true;
+  try {
+    applyVocabToolUI();
+    $("#flash-area").innerHTML = `<div class="empty">正在加载……</div>`;
+    let items;
+    if (flash.mode === "study") {
+      const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
+      const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=10`);
+      items = [...review.items, ...newc.items];
+    } else {
+      const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
+      items = data.items;
+    }
+    flash.items = items; flash.idx = 0; flash.know = 0; flash.forgot = 0; flash.flipped = false;
+    flash.cache[key] = { items, idx: 0, know: 0, forgot: 0 };
+    renderFlash();
+  } catch (e) {
+    $("#flash-area").innerHTML = `<div class="empty">加载失败：${esc(errMsg(e))}</div>`;
+  } finally {
+    flash.loading = false;
   }
-  flash.items = items; flash.idx = 0; flash.know = 0; flash.forgot = 0; flash.flipped = false;
-  flash.cache[key] = { items, idx: 0, know: 0, forgot: 0 };
-  renderFlash();
 }
 
 function renderFlash() {
@@ -887,7 +895,7 @@ function renderQuizResult() {
 }
 
 // ── 听写 ──────────────────────────────────────────────────────────────────
-const dictState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, mode: "today", answered: false, cache: {} };
+const dictState = { items: [], idx: 0, correct: 0, level: state.defaultLevel, mode: "today", answered: false, cache: {}, loading: false };
 function dictCacheKey() { return `${dictState.mode}|${dictState.level}`; }
 
 function kataToHira(s) {
@@ -897,6 +905,7 @@ function normDictation(s) {
   return kataToHira(String(s || "").trim().toLowerCase().replace(/[\s・。、,.]/g, ""));
 }
 async function loadDictation(restart = false) {
+  if (dictState.loading) return;
   $$("#dict-level button").forEach(x => x.classList.toggle("active", x.dataset.level === dictState.level));
   $$("#dict-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === dictState.mode));
   const key = dictCacheKey();
@@ -907,11 +916,18 @@ async function loadDictation(restart = false) {
     renderDictation();
     return;
   }
-  $("#dict-area").innerHTML = `<div class="empty">准备听写题目……</div>`;
-  const data = await api(`/api/dictation?level=${dictState.level}&count=8&mode=${encodeURIComponent(dictState.mode)}`);
-  dictState.items = data.items; dictState.idx = 0; dictState.correct = 0; dictState.answered = false;
-  if (dictState.items.length) dictState.cache[key] = { items: dictState.items, idx: 0, correct: 0 };
-  renderDictation();
+  dictState.loading = true;
+  try {
+    $("#dict-area").innerHTML = `<div class="empty">准备听写题目……</div>`;
+    const data = await api(`/api/dictation?level=${dictState.level}&count=8&mode=${encodeURIComponent(dictState.mode)}`);
+    dictState.items = data.items; dictState.idx = 0; dictState.correct = 0; dictState.answered = false;
+    if (dictState.items.length) dictState.cache[key] = { items: dictState.items, idx: 0, correct: 0 };
+    renderDictation();
+  } catch (e) {
+    $("#dict-area").innerHTML = `<div class="empty">加载失败：${esc(errMsg(e))}</div>`;
+  } finally {
+    dictState.loading = false;
+  }
 }
 $("#dict-mode").addEventListener("click", (e) => {
   const b = e.target.closest("button");
@@ -1676,8 +1692,8 @@ $("#entry-test-start").addEventListener("click", () => startEntryTest());
 
 // ── 语法（语法卡 + 语法测验） ─────────────────────────────────────────────
 const gramState = { tool: "card", sub: "today", level: state.defaultLevel };
-const gramCard = { items: [], idx: 0, known: 0, forgot: 0, cache: {} };
-const gramQuiz = { items: [], idx: 0, correct: 0, answered: false, cache: {} };
+const gramCard = { items: [], idx: 0, known: 0, forgot: 0, cache: {}, loading: false };
+const gramQuiz = { items: [], idx: 0, correct: 0, answered: false, cache: {}, loading: false };
 
 function grammarSubLabels() {
   $$("#grammar-sub button").forEach((b, i) => {
@@ -1712,6 +1728,7 @@ $("#grammar-sub").addEventListener("click", (e) => {
 });
 
 async function startGrammarCards(force = false) {
+  if (gramCard.loading) return;
   const key = `${gramState.sub}|${gramState.level}`;
   if (force) delete gramCard.cache[key];
   const cached = gramCard.cache[key];
@@ -1720,6 +1737,7 @@ async function startGrammarCards(force = false) {
     renderGrammarCard();
     return;
   }
+  gramCard.loading = true;
   gramCard.items = []; gramCard.idx = 0; gramCard.known = 0; gramCard.forgot = 0;
   $("#grammar-area").innerHTML = `<div class="empty">正在加载语法卡片……</div>`;
   $("#grammar-progress-text").textContent = "";
@@ -1735,10 +1753,12 @@ async function startGrammarCards(force = false) {
     }
   } catch (e) {
     $("#grammar-area").innerHTML = `<div class="empty">加载失败：${esc(errMsg(e))}</div>`;
+    gramCard.loading = false;
     return;
   }
   gramCard.items = items; gramCard.idx = 0; gramCard.known = 0; gramCard.forgot = 0;
   if (items.length) gramCard.cache[key] = { items, idx: 0, known: 0, forgot: 0 };
+  gramCard.loading = false;
   renderGrammarCard();
 }
 function renderGrammarCard() {
@@ -1836,6 +1856,7 @@ function renderGrammarCard() {
 }
 
 async function startGrammarQuiz(force = false) {
+  if (gramQuiz.loading) return;
   const key = `${gramState.sub}|${gramState.level}`;
   if (force) delete gramQuiz.cache[key];
   if (!force && gramQuiz.cache[key]) {
@@ -1844,6 +1865,7 @@ async function startGrammarQuiz(force = false) {
     if (gramQuiz.idx >= gramQuiz.items.length) renderGrammarQuizResult(); else renderGrammarQuiz();
     return;
   }
+  gramQuiz.loading = true;
   gramQuiz.items = []; gramQuiz.idx = 0; gramQuiz.correct = 0; gramQuiz.answered = false;
   $("#grammar-area").innerHTML = `<div class="empty">正在出题……</div>`;
   $("#grammar-progress-text").textContent = "";
@@ -1853,6 +1875,7 @@ async function startGrammarQuiz(force = false) {
     data = await api(`/api/grammar/quiz?level=${encodeURIComponent(gramState.level)}&count=8&mode=${mode}`);
   } catch (e) {
     $("#grammar-area").innerHTML = `<div class="empty">出题失败：${esc(errMsg(e))}</div>`;
+    gramQuiz.loading = false;
     return;
   }
   gramQuiz.items = data.items || [];
@@ -1863,8 +1886,10 @@ async function startGrammarQuiz(force = false) {
       ? `<div class="result-card"><img src="${MASCOT("cheerful")}" alt=""><h3>今日语法练习完成！</h3>
          <p>今天的新语法和到期复习都清完了。可以切到「自由练习」巩固一下，或先去「语法卡」学几个新语法。</p></div>`
       : `<div class="empty">题库暂时没有这个等级的语法题</div>`;
+    gramQuiz.loading = false;
     return;
   }
+  gramQuiz.loading = false;
   renderGrammarQuiz();
 }
 function renderGrammarQuiz() {
