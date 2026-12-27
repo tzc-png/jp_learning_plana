@@ -162,6 +162,22 @@ CREATE TABLE IF NOT EXISTS daily_log (
     studied INTEGER NOT NULL DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS stage (
+    level TEXT PRIMARY KEY,             -- N5..N1
+    passed INTEGER NOT NULL DEFAULT 0,
+    score REAL,
+    passed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS chat_message (
+    id INTEGER PRIMARY KEY,
+    character TEXT NOT NULL,            -- alona / plana / ibuki / alice / yuzu / seiya
+    role TEXT NOT NULL,                 -- user / assistant
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_char ON chat_message(character, id);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -179,6 +195,12 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
         cols = {r[1] for r in con.execute("PRAGMA table_info(card)")}
         if cols and "created_at" not in cols:
             con.execute("ALTER TABLE card ADD COLUMN created_at TEXT")
+            con.commit()
+        has_stage = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stage'"
+        ).fetchone()
+        if not has_stage:
+            con.executescript(SCHEMA)
             con.commit()
     except sqlite3.Error:
         pass

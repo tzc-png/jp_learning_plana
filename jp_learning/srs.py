@@ -11,8 +11,29 @@ _scheduler = Scheduler()
 
 RATING = {1: Rating.Again, 2: Rating.Hard, 3: Rating.Good, 4: Rating.Easy}
 
-# 每个等级每天最多引入的新词数
+# 每个等级每天默认最多引入的新词数（可在设置页修改，存 meta 表）
 DAILY_NEW = 10
+DAILY_NEW_MIN, DAILY_NEW_MAX = 1, 50
+
+
+def get_daily_new(con) -> int:
+    row = con.execute("SELECT value FROM meta WHERE key='daily_new'").fetchone()
+    try:
+        v = int(row["value"]) if row and row["value"] else DAILY_NEW
+    except (TypeError, ValueError):
+        v = DAILY_NEW
+    return max(DAILY_NEW_MIN, min(v, DAILY_NEW_MAX))
+
+
+def set_daily_new(con, n: int) -> int:
+    v = max(DAILY_NEW_MIN, min(int(n), DAILY_NEW_MAX))
+    con.execute(
+        "INSERT INTO meta(key, value) VALUES('daily_new', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(v),),
+    )
+    con.commit()
+    return v
 
 
 def _now() -> datetime:
@@ -182,10 +203,13 @@ def due_count(con, level: str | None = None) -> int:
     return con.execute(sql, tuple(args)).fetchone()[0]
 
 
-def assign_new_cards(con, level: str = "N5", n: int = DAILY_NEW) -> list[dict]:
+def assign_new_cards(con, level: str = "N5", n: int | None = None) -> list[dict]:
     """今日新词队列：先返回已分配未学的新卡；该等级今日新卡未到上限时再补新卡。"""
+    daily = get_daily_new(con)
+    if n is None:
+        n = daily
     existing = _unreviewed_new(con, level, n)
-    quota = max(0, DAILY_NEW - _new_assigned_today(con, level))
+    quota = max(0, daily - _new_assigned_today(con, level))
     take = min(n - len(existing), quota)
     if take > 0:
         rows = _rows(
@@ -237,9 +261,10 @@ def today_summary(con, level: str) -> dict:
         "AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)",
         (level,),
     ).fetchone()[0]
+    daily = get_daily_new(con)
     return {
         "level": level,
-        "daily_new": DAILY_NEW,
+        "daily_new": daily,
         "new_today": _new_studied_today(con, level),
         "new_assigned": _new_assigned_today(con, level),
         "new_pool": pool,
@@ -298,8 +323,9 @@ def stats(con) -> dict:
 
 
 def reset(con) -> None:
-    """清空学习进度（卡片/复习日志/每日记录）。"""
+    """清空学习进度（卡片/复习日志/每日记录/晋级考核）。"""
     con.execute("DELETE FROM card")
     con.execute("DELETE FROM review_log")
     con.execute("DELETE FROM daily_log")
+    con.execute("DELETE FROM stage")
     con.commit()

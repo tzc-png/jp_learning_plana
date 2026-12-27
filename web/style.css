@@ -433,6 +433,65 @@ audio { width: 100%; }
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
+/* ── 设置页小控件 ── */
+.settings-inline { display: flex; align-items: center; gap: 8px; }
+.settings-inline input[type="number"] {
+  width: 84px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px;
+  font-family: inherit; font-size: 14px; background: var(--paper); color: var(--ink);
+}
+button.primary.small { padding: 5px 12px; font-size: 13px; }
+
+/* ── 对话 ── */
+.chat-chars { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.chat-char {
+  display: flex; align-items: center; gap: 6px; padding: 5px 12px 5px 6px;
+  border: 1px solid var(--line); background: var(--paper); border-radius: 999px;
+  font-family: inherit; font-size: 13px; color: var(--ink); cursor: pointer;
+}
+.chat-char img { width: 28px; height: 28px; object-fit: cover; border-radius: 50%; }
+.chat-char.active { border-color: var(--pink); background: var(--pink-soft); color: var(--pink); font-weight: 700; }
+.chat-wrap { max-width: 780px; margin: 0 auto; }
+.chat-log {
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 16px; min-height: 320px; max-height: 55vh;
+  overflow-y: auto; display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px;
+}
+.chat-empty { text-align: center; color: var(--muted); padding: 26px 10px; }
+.chat-empty img { width: 84px; height: 84px; object-fit: cover; border-radius: 50%; margin-bottom: 8px; }
+.chat-msg { display: flex; gap: 8px; align-items: flex-start; max-width: 88%; }
+.chat-msg.user { align-self: flex-end; }
+.chat-msg.bot { align-self: flex-start; }
+.chat-avatar { width: 34px; height: 34px; object-fit: cover; border-radius: 50%; flex-shrink: 0; }
+.chat-bubble {
+  padding: 9px 13px; border-radius: 16px; font-size: 15px; line-height: 1.65;
+  background: var(--pink-soft); border-top-left-radius: 4px; word-break: break-word;
+}
+.chat-msg.user .chat-bubble { background: var(--purple-soft); border-top-left-radius: 16px; border-top-right-radius: 4px; }
+.chat-audio { display: flex; justify-content: flex-end; margin-top: 4px; }
+.chat-pending .chat-bubble { opacity: .6; }
+.chat-input-row { display: flex; gap: 10px; align-items: flex-end; }
+.chat-input-row textarea { margin: 0; flex: 1; min-height: 46px; max-height: 160px; }
+.chat-input-row button { height: 46px; white-space: nowrap; }
+
+/* ── 学习阶段 ── */
+.stage-list { display: flex; flex-direction: column; gap: 12px; max-width: 760px; margin: 0 auto; }
+.stage-card {
+  background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 16px 18px; box-shadow: var(--shadow);
+}
+.stage-card.done { border-color: var(--green); }
+.stage-card.locked { opacity: .68; }
+.stage-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.stage-title { font-weight: 700; font-size: 16px; margin-bottom: 2px; }
+.stage-badge { font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
+.stage-badge.passed { background: var(--green-soft); color: var(--green); }
+.stage-badge.ready { background: var(--pink-soft); color: var(--pink); }
+.stage-badge.locked { background: #efe7f7; color: var(--muted); }
+.stage-bar { height: 8px; background: #efe7f7; border-radius: 999px; overflow: hidden; margin: 12px 0 8px; }
+.stage-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--pink), var(--purple)); }
+.stage-meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.stage-meta button { margin-left: auto; }
+
 @media (max-width: 680px) {
   .topbar { padding: 8px 12px; gap: 8px; }
   .tabs { order: 3; flex-basis: 100%; }

@@ -45,6 +45,13 @@ async function api(url, opts) {
   if (!r.ok) throw new Error(await r.text());
   return r.json();
 }
+function errMsg(e) {
+  try {
+    const j = JSON.parse(e.message);
+    if (j && j.detail) return String(j.detail);
+  } catch {}
+  return e.message;
+}
 function toast(msg) {
   const t = $("#toast");
   t.textContent = msg;
@@ -158,7 +165,7 @@ async function initVoices() {
 const loaders = {
   home: loadHome, lessons: loadLessons, flashcard: loadFlash, quiz: loadQuiz,
   dictation: loadDictation, particles: loadParticles, kana: loadKana, library: loadLibrary, speak: loadSpeak,
-  settings: loadSettings,
+  settings: loadSettings, chat: loadChat, stages: loadStages,
 };
 function switchTab(name) {
   $$("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
@@ -231,6 +238,8 @@ async function loadHome() {
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
+    { tab: "chat", icon: "话", cls: "sky", t: "对话学习", d: "和角色用日语聊天" },
+    { tab: "stages", icon: "阶", cls: "sun", t: "学习阶段", d: "N5→N1 晋级考核" },
     { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "认读单词：看词想读音和意思" },
     { tab: "quiz", icon: "?", cls: "sky", t: "选择测验", d: "词义・读音 4 选 1" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
@@ -238,8 +247,6 @@ async function loadHome() {
     { tab: "kana", icon: "あ", cls: "pink", t: "五十音图", d: "平假名 / 片假名对照" },
     { tab: "library", icon: "典", cls: "purple", t: "资料库", d: "单词表・语法・词典・口语" },
     { tab: "speak", icon: "声", cls: "sky", t: "朗读测试", d: "角色音色读日语" },
-    { icon: "汉", cls: "sun", t: "汉字大全", d: "N5–N1 汉字（装修中）", soon: true },
-    { icon: "镇", cls: "green", t: "神秘小镇", d: "敬请期待（装修中）", soon: true },
   ];
   $("#mode-grid").innerHTML = modes.map(m => `
     <button class="mode-card ${m.soon ? "soon" : ""}" ${m.tab ? `data-goto="${m.tab}"` : "disabled"}>
@@ -1152,6 +1159,286 @@ $("#cache-clear").addEventListener("click", async () => {
   }
 });
 
+// ── 角色对话 ──────────────────────────────────────────────────────────────
+const CHAT_CHARS = {
+  alona: { zh: "阿罗娜", ja: "アロナ" }, plana: { zh: "普拉娜", ja: "プラナ" },
+  ibuki: { zh: "伊吹", ja: "イブキ" }, alice: { zh: "爱丽丝", ja: "アリス" },
+  yuzu: { zh: "柚子", ja: "ユズ" }, seiya: { zh: "圣娅", ja: "セイア" },
+};
+const CHAT_VOICES = {
+  alona: "alona_jp", plana: "plana", ibuki: "ibuki", alice: "alice", yuzu: "yuzu", seiya: "seiya",
+};
+const chatState = {
+  character: localStorage.getItem("jp_chat_char") || "plana",
+  level: localStorage.getItem("jp_chat_level") || state.defaultLevel,
+  messages: [], sending: false, bound: false,
+};
+function chatJa(text) {
+  const ja = String(text || "").split("\n").filter(l => !/^中文[:：]/.test(l.trim())).join(" ").trim();
+  return ja || text;
+}
+function renderChatChars() {
+  $("#chat-chars").innerHTML = Object.entries(CHAT_CHARS).map(([k, v]) => `
+    <button class="chat-char ${k === chatState.character ? "active" : ""}" data-char="${k}">
+      <img src="${avatarPath(k, "neutral")}" alt=""><span>${esc(v.zh)}</span>
+    </button>`).join("");
+  $$("#chat-chars .chat-char").forEach(b => b.addEventListener("click", () => {
+    if (chatState.sending || b.dataset.char === chatState.character) return;
+    chatState.character = b.dataset.char;
+    localStorage.setItem("jp_chat_char", chatState.character);
+    loadChat();
+  }));
+}
+async function loadChat() {
+  if (!CHAT_CHARS[chatState.character]) chatState.character = "plana";
+  if (!chatState.bound) {
+    chatState.bound = true;
+    $("#chat-level").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      chatState.level = b.dataset.level;
+      localStorage.setItem("jp_chat_level", chatState.level);
+      $$("#chat-level button").forEach(x => x.classList.toggle("active", x === b));
+      toast(`对话难度：${chatState.level}`);
+    });
+    $("#chat-send").addEventListener("click", sendChat);
+    $("#chat-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+    });
+    $("#chat-clear").addEventListener("click", async () => {
+      const name = CHAT_CHARS[chatState.character].zh;
+      if (!confirm(`确定删除和「${name}」的全部聊天记录吗？`)) return;
+      try {
+        await api(`/api/chat?character=${encodeURIComponent(chatState.character)}`, { method: "DELETE" });
+        chatState.messages = [];
+        renderChat();
+        toast("聊天记录已删除");
+      } catch (e) { toast(`删除失败：${errMsg(e)}`); }
+    });
+  }
+  renderChatChars();
+  $$("#chat-level button").forEach(x => x.classList.toggle("active", x.dataset.level === chatState.level));
+  $("#chat-log").innerHTML = `<div class="empty">正在读取聊天记录……</div>`;
+  try {
+    const data = await api(`/api/chat?character=${encodeURIComponent(chatState.character)}`);
+    chatState.messages = data.messages || [];
+  } catch (e) {
+    chatState.messages = [];
+    toast(`读取聊天记录失败：${errMsg(e)}`);
+  }
+  renderChat();
+}
+function renderChat() {
+  const log = $("#chat-log");
+  const c = CHAT_CHARS[chatState.character];
+  if (!chatState.messages.length) {
+    log.innerHTML = `<div class="chat-empty">
+      <img src="${avatarPath(chatState.character, "cheerful")}" alt="">
+      <p>和 <b>${esc(c.zh)}（${esc(c.ja)}）</b> 打个招呼吧～<br>
+      <span class="hint">当前语法难度 ${esc(chatState.level)}。可以试试「こんにちは」或者用中文问语法问题。</span></p>
+    </div>`;
+    return;
+  }
+  log.innerHTML = chatState.messages.map(m => {
+    if (m.role === "user") {
+      return `<div class="chat-msg user"><div class="chat-bubble">${esc(m.content).replace(/\n/g, "<br>")}</div></div>`;
+    }
+    return `<div class="chat-msg bot">
+      <img class="chat-avatar" src="${avatarPath(chatState.character, "neutral")}" alt="">
+      <div class="chat-bubble">${esc(m.content).replace(/\n/g, "<br>")}
+        <div class="chat-audio">${audioBtn(chatJa(m.content), "small", CHAT_VOICES[chatState.character])}</div>
+      </div>
+    </div>`;
+  }).join("");
+  log.scrollTop = log.scrollHeight;
+}
+async function sendChat() {
+  if (chatState.sending) return;
+  const input = $("#chat-input");
+  const text = input.value.trim();
+  if (!text) return;
+  chatState.sending = true;
+  $("#chat-send").disabled = true;
+  input.value = "";
+  chatState.messages.push({ id: -1, role: "user", content: text });
+  renderChat();
+  const log = $("#chat-log");
+  const pending = document.createElement("div");
+  pending.className = "chat-msg bot chat-pending";
+  pending.innerHTML = `<img class="chat-avatar" src="${avatarPath(chatState.character, "neutral")}" alt=""><div class="chat-bubble">……思考中</div>`;
+  log.appendChild(pending);
+  log.scrollTop = log.scrollHeight;
+  try {
+    const r = await api("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ character: chatState.character, level: chatState.level, message: text }),
+    });
+    chatState.messages.push({ id: r.id, role: "assistant", content: r.reply });
+  } catch (e) {
+    chatState.messages.pop();
+    input.value = text;
+    renderChat();
+    toast(`发送失败：${errMsg(e)}`);
+    chatState.sending = false;
+    $("#chat-send").disabled = false;
+    return;
+  }
+  chatState.sending = false;
+  $("#chat-send").disabled = false;
+  renderChat();
+}
+
+// ── 学习阶段 ──────────────────────────────────────────────────────────────
+const stageState = { exam: null };
+
+async function loadStages() {
+  if (stageState.exam) return;
+  $("#stage-exam").classList.add("hidden");
+  $("#stage-list").classList.remove("hidden");
+  $("#stage-list").innerHTML = `<div class="empty">正在读取阶段进度……</div>`;
+  let data;
+  try { data = await api("/api/stages"); }
+  catch (e) { $("#stage-list").innerHTML = `<div class="empty">读取失败：${esc(errMsg(e))}</div>`; return; }
+  renderStages(data.stages || []);
+}
+function renderStages(list) {
+  $("#stage-list").innerHTML = list.map(st => {
+    const pct = Math.min(100, Math.round(st.words_learned / st.words * 100));
+    let status, btn;
+    if (st.passed) {
+      status = `<span class="stage-badge passed">已通过${st.score != null ? " · " + st.score + "%" : ""}</span>`;
+      btn = `<button class="ghost small" data-exam="${st.level}">再考一次</button>`;
+    } else if (!st.unlocked) {
+      status = `<span class="stage-badge locked">未解锁</span>`;
+      btn = `<button class="ghost small" disabled>先通过上一阶段</button>`;
+    } else if (!st.exam_ready) {
+      status = `<span class="stage-badge locked">还需学 ${st.words - st.words_learned} 词</span>`;
+      btn = `<button class="ghost small" disabled>学满后可考核</button>`;
+    } else {
+      status = `<span class="stage-badge ready">可参加晋级考核</span>`;
+      btn = `<button class="primary small" data-exam="${st.level}">开始晋级考核</button>`;
+    }
+    return `<div class="stage-card ${st.passed ? "done" : ""} ${!st.unlocked ? "locked" : ""}">
+      <div class="stage-head">
+        <div>
+          <div class="stage-title">${esc(st.title)}</div>
+          <div class="hint">${esc(st.desc)}</div>
+        </div>
+        ${status}
+      </div>
+      <div class="stage-bar"><i style="width:${pct}%"></i></div>
+      <div class="stage-meta">
+        <span>已学 ${st.words_learned} / ${st.words} 个 ${esc(st.level)} 单词</span>
+        <span>考核 ${st.exam_count} 题 · 正确率 ${Math.round(st.pass_ratio * 100)}% 通过</span>
+        ${btn}
+      </div>
+    </div>`;
+  }).join("");
+  $$("#stage-list [data-exam]").forEach(b => b.addEventListener("click", () => startExam(b.dataset.exam)));
+}
+async function startExam(level) {
+  $("#stage-list").classList.add("hidden");
+  const wrap = $("#stage-exam");
+  wrap.classList.remove("hidden");
+  wrap.innerHTML = `<div class="empty">正在生成考核题目……</div>`;
+  let data;
+  try { data = await api(`/api/stages/exam?level=${encodeURIComponent(level)}`); }
+  catch (e) {
+    wrap.innerHTML = `<div class="result-card"><img src="${MASCOT("puzzled")}" alt=""><h3>无法开始考核</h3><p>${esc(errMsg(e))}</p>
+      <div class="result-actions"><button class="ghost" id="exam-back">返回阶段列表</button></div></div>`;
+    $("#exam-back").onclick = backToStages;
+    return;
+  }
+  stageState.exam = { level, items: data.items || [], idx: 0, correct: 0, answered: false };
+  renderExamQuestion();
+}
+function backToStages() {
+  stageState.exam = null;
+  $("#stage-exam").classList.add("hidden");
+  $("#stage-list").classList.remove("hidden");
+  loadStages();
+}
+function renderExamQuestion() {
+  const ex = stageState.exam;
+  const wrap = $("#stage-exam");
+  if (!ex) return;
+  if (!ex.items.length) {
+    wrap.innerHTML = `<div class="result-card"><img src="${MASCOT("puzzled")}" alt=""><h3>题目生成失败</h3>
+      <div class="result-actions"><button class="ghost" id="exam-back">返回阶段列表</button></div></div>`;
+    $("#exam-back").onclick = backToStages;
+    return;
+  }
+  if (ex.idx >= ex.items.length) { submitExam(); return; }
+  const q = ex.items[ex.idx];
+  ex.answered = false;
+  wrap.innerHTML = `<div class="game-card">
+    <div class="flash-progressbar"><i style="width:${(ex.idx / ex.items.length) * 100}%"></i></div>
+    <div class="panel">
+      <div class="quiz-progress">${esc(ex.level)} 晋级考核 · 第 ${ex.idx + 1} / ${ex.items.length} 题 · 答对 ${ex.correct}</div>
+      <p class="quiz-q jp">${esc(q.q)} ${q.audio ? audioBtn(q.audio) : ""}</p>
+      <div class="choices-grid">${q.choices.map((c, i) => `<button class="choice ${/[ぁ-んァ-ヶ]/.test(c) ? "jp" : ""}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
+      <div class="feedback hidden" id="exam-fb"></div>
+    </div>
+  </div>`;
+  $$("#stage-exam .choice").forEach(btn => btn.addEventListener("click", () => {
+    if (ex.answered) return;
+    ex.answered = true;
+    const chosen = Number(btn.dataset.i);
+    const ok = chosen === q.answer;
+    if (ok) ex.correct++;
+    $$("#stage-exam .choice").forEach((b, i) => {
+      b.disabled = true;
+      if (i === q.answer) b.classList.add("correct");
+      else if (i === chosen) b.classList.add("wrong");
+      else b.classList.add("dim");
+    });
+    const fb = $("#exam-fb");
+    fb.className = `feedback ${ok ? "right" : "wrong"}`;
+    fb.innerHTML = `<img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
+      <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`} <b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}</div>`;
+    const nextWrap = document.createElement("div");
+    nextWrap.className = "quiz-next";
+    nextWrap.innerHTML = `<button class="primary">${ex.idx + 1 >= ex.items.length ? "提交考核" : "下一题 →"}</button>`;
+    nextWrap.querySelector("button").addEventListener("click", () => { ex.idx++; renderExamQuestion(); });
+    fb.parentElement.appendChild(nextWrap);
+  }));
+}
+async function submitExam() {
+  const ex = stageState.exam;
+  if (!ex) return;
+  const wrap = $("#stage-exam");
+  wrap.innerHTML = `<div class="empty">正在判分……</div>`;
+  let r;
+  try {
+    r = await api("/api/stages/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ level: ex.level, correct: ex.correct, total: ex.items.length }),
+    });
+  } catch (e) {
+    wrap.innerHTML = `<div class="result-card"><img src="${MASCOT("puzzled")}" alt=""><h3>提交失败</h3><p>${esc(errMsg(e))}</p>
+      <div class="result-actions"><button class="ghost" id="exam-back">返回阶段列表</button></div></div>`;
+    $("#exam-back").onclick = backToStages;
+    return;
+  }
+  stageState.exam = null;
+  const passed = r.passed;
+  wrap.innerHTML = `<div class="result-card">
+    <img src="${MASCOT(passed ? "delighted" : "sheepish")}" alt="">
+    <h3>${passed ? `${esc(ex.level)} 晋级考核通过！` : "还差一点……"}</h3>
+    <p>正确率 ${r.score}%（${r.correct}/${r.total}），通过线 ${r.pass_score}%</p>
+    <p>${passed ? "下一阶段已解锁，继续加油！" : "回去再复习一下单词卡，然后来重考吧。"}</p>
+    <div class="result-actions">
+      <button class="primary" id="exam-back">返回阶段列表</button>
+      ${passed ? "" : `<button class="ghost" id="exam-retry">马上重考</button>`}
+    </div>
+  </div>`;
+  $("#exam-back").onclick = backToStages;
+  if ($("#exam-retry")) $("#exam-retry").onclick = () => startExam(ex.level);
+  if (passed) addXp(50);
+}
+
 // ── 设置页 ─────────────────────────────────────────────────────────────────
 let settingsBound = false;
 async function loadSettings() {
@@ -1193,6 +1480,19 @@ async function loadSettings() {
       localStorage.setItem("jp_auto_play", state.autoPlay ? "1" : "0");
       toast(state.autoPlay ? "已开启自动朗读" : "已关闭自动朗读");
     });
+    $("#settings-daily-new-save").addEventListener("click", async () => {
+      const raw = Number($("#settings-daily-new").value);
+      if (!Number.isFinite(raw) || raw < 1 || raw > 50) { toast("请输入 1–50 之间的数字"); return; }
+      try {
+        const r = await api("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ daily_new: Math.round(raw) }),
+        });
+        $("#settings-daily-new").value = r.daily_new;
+        toast(`每日新词上限已设为 ${r.daily_new} 个/等级`);
+      } catch (e) { toast(`保存失败：${errMsg(e)}`); }
+    });
   }
   let names = [];
   try { names = Object.keys(await api("/api/voices")); } catch {}
@@ -1201,6 +1501,7 @@ async function loadSettings() {
   $("#settings-voice").value = state.voice || DEFAULT_VOICE;
   $$("#settings-level button").forEach(b => b.classList.toggle("active", b.dataset.level === state.defaultLevel));
   $("#settings-autoplay").checked = state.autoPlay;
+  try { const s = await api("/api/settings"); $("#settings-daily-new").value = s.daily_new; } catch {}
   await refreshCacheInfo();
 }
 

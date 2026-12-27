@@ -18,6 +18,8 @@
   <nav class="tabs" id="tabs">
     <button data-tab="home" class="active">小课堂</button>
     <button data-tab="lessons">小剧场</button>
+    <button data-tab="chat">对话</button>
+    <button data-tab="stages">阶段</button>
     <button data-tab="flashcard">单词卡</button>
     <button data-tab="quiz">测验</button>
     <button data-tab="dictation">听写</button>
@@ -95,6 +97,40 @@
       <div id="lesson-list" class="lesson-grid"></div>
     </div>
     <div id="lesson-player" class="hidden"></div>
+  </section>
+
+  <!-- 角色对话 -->
+  <section id="view-chat" class="view">
+    <div class="chat-chars" id="chat-chars"></div>
+    <div class="toolbar">
+      <div class="seg" id="chat-level">
+        <button data-level="N5" class="active">N5</button>
+        <button data-level="N4">N4</button>
+        <button data-level="N3">N3</button>
+        <button data-level="N2">N2</button>
+        <button data-level="N1">N1</button>
+      </div>
+      <span class="hint">聊天回复的日语语法难度</span>
+      <span class="spacer"></span>
+      <button id="chat-clear" class="ghost small">删除聊天记录</button>
+    </div>
+    <div class="chat-wrap">
+      <div id="chat-log" class="chat-log"></div>
+      <div class="chat-input-row">
+        <textarea id="chat-input" rows="2" placeholder="用日语或中文和角色聊天吧（Enter 发送，Shift+Enter 换行）"></textarea>
+        <button id="chat-send" class="primary">发送</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 学习阶段 -->
+  <section id="view-stages" class="view">
+    <div class="view-head">
+      <h2>学习阶段</h2>
+      <p class="hint">从 N5 到 N1 共五个阶段。学满本阶段要求的单词数即可参加晋级考核（15 题，正确率 80% 通过），通过后解锁下一阶段。</p>
+    </div>
+    <div id="stage-list" class="stage-list"></div>
+    <div id="stage-exam" class="hidden"></div>
   </section>
 
   <!-- 单词卡 -->
@@ -302,8 +338,19 @@
 
         <div class="setting-row">
           <div class="setting-label">
+            <strong>每日新词上限</strong>
+            <span class="hint">每个等级每天最多引入多少个新词（1–50，默认 10）</span>
+          </div>
+          <div class="settings-inline">
+            <input type="number" id="settings-daily-new" min="1" max="50" step="1">
+            <button id="settings-daily-new-save" class="ghost small">保存</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
             <strong>学习进度</strong>
-            <span class="hint">XP、连续打卡、通关记录、错题本（存在浏览器本地）</span>
+            <span class="hint">清空 SRS 卡片、复习记录、打卡、晋级考核（浏览器本地的 XP/错题本也一并清空）</span>
           </div>
           <button id="progress-reset" class="ghost small">重置学习进度</button>
         </div>

@@ -14,9 +14,10 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .. import srs, tts
+from .. import chat, srs, stages, tts
 from ..config import load_config
 from ..db import connect
+from ..llm import LLMError
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = ROOT / "web"
@@ -407,34 +408,8 @@ def _has_kanji(s: str) -> bool:
     return bool(re.search(r"[一-鿿]", s or ""))
 
 
-@app.get("/api/quiz")
-def quiz(level: str = "N5", count: int = 8, mode: str = "random"):
-    """选择题：词→义 / 义→词 / 词→读音（仅含汉字词）混合。
-
-    mode=today：只考今日学习队列里的词（到期复习 + 今日新词）；
-    mode=random：该等级随机出题。
-    """
-    con = _db()
-    try:
-        pool = _vocab_pool(con, level)
-        if mode == "today":
-            targets = srs.today_queue(con, level=level, limit=max(count * 2, 20))
-        else:
-            targets = None
-            rng0 = random.Random()
-            rng0.shuffle(pool)
-            targets = pool
-            for r in targets:
-                r["card_id"] = srs.find_card(con, r["id"])
-    finally:
-        con.close()
-    if len(pool) < 8:
-        raise HTTPException(400, "词库不足")
-    if mode == "today" and not targets:
-        return {"level": level, "mode": mode, "items": []}
-    rng = random.Random()
-    rng.shuffle(targets)
-    targets = [r for r in targets if r["word"] and r["reading"]]
+def _build_quiz_questions(targets: list[dict], pool: list[dict], count: int, rng: random.Random) -> list[dict]:
+    """从 targets 里取词生成选择题，干扰项从 pool 里挑。"""
     questions = []
     used_words = set()
     for r in targets:
@@ -499,6 +474,35 @@ def quiz(level: str = "N5", count: int = 8, mode: str = "random"):
             })
             used_words.add(r["word"])
             break
+    return questions
+
+
+@app.get("/api/quiz")
+def quiz(level: str = "N5", count: int = 8, mode: str = "random"):
+    """选择题：词→义 / 义→词 / 词→读音（仅含汉字词）混合。
+
+    mode=today：只考今日学习队列里的词（到期复习 + 今日新词）；
+    mode=random：该等级随机出题。
+    """
+    con = _db()
+    try:
+        pool = _vocab_pool(con, level)
+        if mode == "today":
+            targets = srs.today_queue(con, level=level, limit=max(count * 2, 20))
+        else:
+            targets = pool
+            for r in targets:
+                r["card_id"] = srs.find_card(con, r["id"])
+    finally:
+        con.close()
+    if len(pool) < 8:
+        raise HTTPException(400, "词库不足")
+    if mode == "today" and not targets:
+        return {"level": level, "mode": mode, "items": []}
+    rng = random.Random()
+    rng.shuffle(targets)
+    targets = [r for r in targets if r["word"] and r["reading"]]
+    questions = _build_quiz_questions(targets, pool, count, rng)
     return {"level": level, "mode": mode, "items": questions}
 
 
@@ -689,6 +693,129 @@ def progress_stats():
     con = _db()
     try:
         return srs.stats(con)
+    finally:
+        con.close()
+
+
+# ── 设置（服务端配置） ──────────────────────────────────────────────────────
+
+class SettingsReq(BaseModel):
+    daily_new: int
+
+
+@app.get("/api/settings")
+def get_settings():
+    con = _db()
+    try:
+        return {"daily_new": srs.get_daily_new(con)}
+    finally:
+        con.close()
+
+
+@app.post("/api/settings")
+def set_settings(req: SettingsReq):
+    con = _db()
+    try:
+        return {"daily_new": srs.set_daily_new(con, req.daily_new)}
+    finally:
+        con.close()
+
+
+# ── 学习阶段与晋级考核 ──────────────────────────────────────────────────────
+
+class ExamReq(BaseModel):
+    level: str
+    correct: int
+    total: int
+
+
+@app.get("/api/stages")
+def stages_list():
+    con = _db()
+    try:
+        return {"stages": stages.list_stages(con)}
+    finally:
+        con.close()
+
+
+@app.get("/api/stages/exam")
+def stage_exam(level: str = "N5"):
+    con = _db()
+    try:
+        cur = stages.get_stage(con, level)
+        if not cur:
+            raise HTTPException(400, f"未知等级：{level}")
+        if not cur["exam_ready"]:
+            raise HTTPException(400, "该阶段还不能参加晋级考核")
+        pool = _vocab_pool(con, level)
+    finally:
+        con.close()
+    if len(pool) < 8:
+        raise HTTPException(400, "词库不足")
+    rng = random.Random()
+    targets = pool[:]
+    rng.shuffle(targets)
+    questions = _build_quiz_questions(targets, pool, stages.EXAM_COUNT, rng)
+    for q in questions:
+        q["card_id"] = None  # 考核不影响 SRS 进度
+    return {"level": level, "count": len(questions), "items": questions}
+
+
+@app.post("/api/stages/submit")
+def stages_submit(req: ExamReq):
+    con = _db()
+    try:
+        try:
+            return stages.submit_exam(con, req.level, req.correct, req.total)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    finally:
+        con.close()
+
+
+# ── 角色对话学习 ────────────────────────────────────────────────────────────
+
+class ChatReq(BaseModel):
+    character: str = "plana"
+    level: str = "N5"
+    message: str
+
+
+@app.get("/api/chat")
+def chat_history(character: str = "plana"):
+    if character not in chat.CHARACTERS:
+        raise HTTPException(400, f"未知角色：{character}")
+    con = _db()
+    try:
+        return {
+            "character": character,
+            "characters": [{"id": k, **v} for k, v in chat.CHARACTERS.items()],
+            "levels": chat.LEVELS,
+            "messages": chat.list_messages(con, character),
+        }
+    finally:
+        con.close()
+
+
+@app.post("/api/chat")
+def chat_send(req: ChatReq):
+    con = _db()
+    try:
+        try:
+            return chat.send(con, req.character, req.level, req.message)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except LLMError as e:
+            raise HTTPException(503, f"对话服务暂时不可用：{e}")
+    finally:
+        con.close()
+
+
+@app.delete("/api/chat")
+def chat_clear(character: str = ""):
+    con = _db()
+    try:
+        return {"deleted": chat.clear_messages(con, character or None)}
     finally:
         con.close()
 
