@@ -4,14 +4,17 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 STAGES = [
-    {"level": "N5", "title": "第一阶段 · N5 入门", "desc": "假名熟练 + 基础词汇，能听说简单日常句", "words": 60},
-    {"level": "N4", "title": "第二阶段 · N4 进阶", "desc": "日常会话基础，能读懂简单短文", "words": 80},
-    {"level": "N3", "title": "第三阶段 · N3 提升", "desc": "读懂一般文章，能表达自己的想法", "words": 100},
-    {"level": "N2", "title": "第四阶段 · N2 精进", "desc": "接近母语者的日常表达", "words": 120},
-    {"level": "N1", "title": "第五阶段 · N1 大师", "desc": "高级语法、惯用语与正式表达", "words": 150},
+    {"level": "N5", "title": "第一阶段 · N5 入门", "desc": "假名熟练 + 基础词汇，能听说简单日常句", "words": 150},
+    {"level": "N4", "title": "第二阶段 · N4 进阶", "desc": "日常会话基础，能读懂简单短文", "words": 150},
+    {"level": "N3", "title": "第三阶段 · N3 提升", "desc": "读懂一般文章，能表达自己的想法", "words": 200},
+    {"level": "N2", "title": "第四阶段 · N2 精进", "desc": "接近母语者的日常表达", "words": 250},
+    {"level": "N1", "title": "第五阶段 · N1 大师", "desc": "高级语法、惯用语与正式表达", "words": 300},
 ]
 
-EXAM_COUNT = 15
+# 晋级考核综合题型：文字・語彙 / 文法 / 読解
+EXAM_PLAN = [("vocabulary", 10), ("grammar", 8), ("reading", 4)]
+SECTION_LABELS = {"vocabulary": "文字・語彙", "grammar": "文法", "reading": "読解"}
+EXAM_COUNT = sum(w for _, w in EXAM_PLAN)  # 22
 PASS_RATIO = 0.8
 
 

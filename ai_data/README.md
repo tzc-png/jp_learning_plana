@@ -20,6 +20,11 @@
 - 来源：https://github.com/jamsinclair/open-anki-jlpt-decks （MIT）
 - 状态：已下载，暂未入库（OpenJLPT 已覆盖）。
 
+### JLPT 真题题库（晋级考核）
+- 位置：`raw/jlpt_exam/`（下载自 https://github.com/thuandaohong/jlpt-practice 的 `data/exams/`，使用脚本 `scripts/fetch_jlpt_exams.py`；跳过听力题）
+- 入库：`exam_question` 表（`scripts/import_exam.py`），覆盖 N5–N1 的 文字・語彙 / 文法 / 読解 题目
+- 版权：试题版权归 **JEES / 日本国际交流基金会** 所有，官方未授权公开再分发；**仅限个人本地学习使用**，不提交 git、不对外发布。如权利人要求会立即删除。
+
 ### 本地资料（user_data，只读未修改）
 - `user_data/data/词典/`：MOJi辞書、新時代日漢辭典、日汉双解词典 → 已索引到 `data/jp.db` 的 `dict_entry`（仅个人本地查询，不分发）。
 - `user_data/data/日语日常经典对话（推荐）.pdf` → 62 条口语句 → `phrase` 表。

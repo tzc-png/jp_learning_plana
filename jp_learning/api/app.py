@@ -738,6 +738,88 @@ def stages_list():
         con.close()
 
 
+def _sample_exam_section(con, level: str, section: str, want: int) -> list[dict]:
+    rows = _rows(
+        con,
+        "SELECT * FROM exam_question WHERE level=? AND section=? ORDER BY RANDOM() LIMIT ?",
+        (level, section, max(want * 5, 25)),
+    )
+    picked, seen_passages = [], set()
+    for r in rows:
+        if len(picked) >= want:
+            break
+        if section == "reading":
+            p = r.get("passage") or ""
+            if not p or p in seen_passages:
+                continue
+            seen_passages.add(p)
+        picked.append(r)
+    return picked
+
+
+def _build_stage_exam(con, level: str) -> list[dict]:
+    """综合晋级考核：优先用真题题库（文字・語彙 / 文法 / 読解），不足时退回词库生成。"""
+    bank = con.execute("SELECT COUNT(*) FROM exam_question WHERE level=?", (level,)).fetchone()[0]
+    if bank >= 12:
+        chosen: list[tuple[str, dict]] = []
+        for section, want in stages.EXAM_PLAN:
+            chosen += [(section, r) for r in _sample_exam_section(con, level, section, want)]
+        used_ids = {r["id"] for _, r in chosen}
+        short = stages.EXAM_COUNT - len(chosen)
+        if short > 0:
+            extras = _rows(
+                con,
+                "SELECT * FROM exam_question WHERE level=? AND section IN ('vocabulary','grammar') "
+                "ORDER BY RANDOM() LIMIT ?",
+                (level, short * 4),
+            )
+            for r in extras:
+                if short <= 0:
+                    break
+                if r["id"] in used_ids:
+                    continue
+                used_ids.add(r["id"])
+                chosen.append((r["section"], r))
+                short -= 1
+        order = {"vocabulary": 0, "grammar": 1, "reading": 2}
+        chosen.sort(key=lambda x: order.get(x[0], 9))
+        items = []
+        for section, r in chosen:
+            try:
+                choices = json.loads(r["choices"])
+            except Exception:
+                continue
+            items.append({
+                "section": section,
+                "section_label": stages.SECTION_LABELS.get(section, section),
+                "q": r["prompt"],
+                "passage": r["passage"] or "",
+                "choices": choices,
+                "answer": r["answer"],
+                "explanation": r.get("explanation") or "",
+                "audio": "",
+                "word": "",
+                "reading": "",
+                "meaning_zh": "",
+                "card_id": None,
+            })
+        return items
+
+    # 没有题库时：用词库自动生成选择题
+    pool = _vocab_pool(con, level)
+    rng = random.Random()
+    targets = pool[:]
+    rng.shuffle(targets)
+    questions = _build_quiz_questions(targets, pool, stages.EXAM_COUNT, rng)
+    for q in questions:
+        q["card_id"] = None  # 考核不影响 SRS 进度
+        q["section"] = "vocabulary"
+        q["section_label"] = stages.SECTION_LABELS["vocabulary"]
+        q["passage"] = ""
+        q["explanation"] = ""
+    return questions
+
+
 @app.get("/api/stages/exam")
 def stage_exam(level: str = "N5"):
     con = _db()
@@ -747,18 +829,12 @@ def stage_exam(level: str = "N5"):
             raise HTTPException(400, f"未知等级：{level}")
         if not cur["exam_ready"]:
             raise HTTPException(400, "该阶段还不能参加晋级考核")
-        pool = _vocab_pool(con, level)
+        items = _build_stage_exam(con, level)
     finally:
         con.close()
-    if len(pool) < 8:
-        raise HTTPException(400, "词库不足")
-    rng = random.Random()
-    targets = pool[:]
-    rng.shuffle(targets)
-    questions = _build_quiz_questions(targets, pool, stages.EXAM_COUNT, rng)
-    for q in questions:
-        q["card_id"] = None  # 考核不影响 SRS 进度
-    return {"level": level, "count": len(questions), "items": questions}
+    if not items:
+        raise HTTPException(400, "题库不足，无法生成考核")
+    return {"level": level, "count": len(items), "items": items}
 
 
 @app.post("/api/stages/submit")

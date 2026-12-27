@@ -178,6 +178,20 @@ CREATE TABLE IF NOT EXISTS chat_message (
 );
 CREATE INDEX IF NOT EXISTS idx_chat_char ON chat_message(character, id);
 
+CREATE TABLE IF NOT EXISTS exam_question (
+    id INTEGER PRIMARY KEY,
+    level TEXT NOT NULL,                -- N5..N1
+    paper TEXT NOT NULL,                -- 试卷来源 id，如 n5-practice-1
+    section TEXT NOT NULL,              -- vocabulary / grammar / reading
+    prompt TEXT NOT NULL,
+    passage TEXT,                       -- 読解文章（其他题型为空）
+    instruction TEXT,                   -- 大题说明
+    choices TEXT NOT NULL,              -- JSON 数组
+    answer INTEGER NOT NULL,            -- 正确选项下标（0-based）
+    explanation TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_exam_level ON exam_question(level, section);
+
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -199,7 +213,10 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
         has_stage = con.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='stage'"
         ).fetchone()
-        if not has_stage:
+        has_exam = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='exam_question'"
+        ).fetchone()
+        if not has_stage or not has_exam:
             con.executescript(SCHEMA)
             con.commit()
     except sqlite3.Error:

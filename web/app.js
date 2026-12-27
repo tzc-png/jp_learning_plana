@@ -1375,8 +1375,9 @@ function renderExamQuestion() {
   wrap.innerHTML = `<div class="game-card">
     <div class="flash-progressbar"><i style="width:${(ex.idx / ex.items.length) * 100}%"></i></div>
     <div class="panel">
-      <div class="quiz-progress">${esc(ex.level)} 晋级考核 · 第 ${ex.idx + 1} / ${ex.items.length} 题 · 答对 ${ex.correct}</div>
-      <p class="quiz-q jp">${esc(q.q)} ${q.audio ? audioBtn(q.audio) : ""}</p>
+      <div class="quiz-progress">${esc(ex.level)} 晋级考核 · 第 ${ex.idx + 1} / ${ex.items.length} 题 · 答对 ${ex.correct}${q.section_label ? ` · <span class="exam-section">${esc(q.section_label)}</span>` : ""}</div>
+      ${q.passage ? `<div class="exam-passage jp">${esc(q.passage).replace(/\n/g, "<br>")}</div>` : ""}
+      <p class="quiz-q jp">${esc(q.q).replace(/\n/g, "<br>")} ${q.audio ? audioBtn(q.audio) : ""}</p>
       <div class="choices-grid">${q.choices.map((c, i) => `<button class="choice ${/[ぁ-んァ-ヶ]/.test(c) ? "jp" : ""}" data-i="${i}">${esc(c)}</button>`).join("")}</div>
       <div class="feedback hidden" id="exam-fb"></div>
     </div>
@@ -1395,8 +1396,11 @@ function renderExamQuestion() {
     });
     const fb = $("#exam-fb");
     fb.className = `feedback ${ok ? "right" : "wrong"}`;
+    const explain = q.meaning_zh
+      ? `<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh)}`
+      : (q.explanation ? esc(q.explanation) : "");
     fb.innerHTML = `<img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
-      <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`} <b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}</div>`;
+      <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`} ${explain}</div>`;
     const nextWrap = document.createElement("div");
     nextWrap.className = "quiz-next";
     nextWrap.innerHTML = `<button class="primary">${ex.idx + 1 >= ex.items.length ? "提交考核" : "下一题 →"}</button>`;
