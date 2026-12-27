@@ -1501,8 +1501,60 @@ def _lesson_ask_context(content: dict, title: str = "", level: str = "") -> str:
     return "\n".join(parts)
 
 
+def _textbook_ask_context(content: dict, title: str = "", level: str = "") -> str:
+    """把课本一课内容整理成给 LLM 看的文本。"""
+    parts = [f"课本《{title}》" + (f"（{level}）" if level else "")]
+    ks = content.get("key_sentences") or []
+    if ks:
+        parts.append("基本句型：")
+        for x in ks:
+            if not isinstance(x, dict):
+                continue
+            ja = str(x.get("ja") or "")
+            zh = str(x.get("zh") or "")
+            parts.append(f"  {ja}" + (f"（{zh}）" if zh else ""))
+    grammar = content.get("grammar") or []
+    if grammar:
+        parts.append("语法：")
+        for g in grammar:
+            if not isinstance(g, dict):
+                continue
+            pattern = g.get("pattern") or ""
+            expl = g.get("explanation") or ""
+            parts.append(f"  {pattern}")
+            if expl:
+                parts.append(f"    讲解：{expl}")
+            for e in (g.get("examples") or [])[:3]:
+                if not isinstance(e, dict):
+                    continue
+                ja = str(e.get("ja") or "")
+                zh = str(e.get("zh") or "")
+                parts.append(f"    例：{ja}" + (f"（{zh}）" if zh else ""))
+    vocab = content.get("vocab") or []
+    if vocab:
+        parts.append("词汇：")
+        for v in vocab:
+            if not isinstance(v, dict):
+                continue
+            w = str(v.get("word") or "")
+            rd = str(v.get("reading") or "")
+            m = str(v.get("meaning") or "")
+            parts.append(f"  {w}" + (f"（{rd}）" if rd else "") + (f" ＝ {m}" if m else ""))
+    dialogue = content.get("dialogue") or []
+    if dialogue:
+        parts.append("会话：")
+        for x in dialogue:
+            if not isinstance(x, dict):
+                continue
+            sp = str(x.get("speaker") or "")
+            ja = str(x.get("ja") or "")
+            zh = str(x.get("zh") or "")
+            parts.append(f"  {sp}：{ja}" + (f"（{zh}）" if zh else ""))
+    return "\n".join(parts)
+
+
 def _ask_ref_context(con, ref: str) -> str:
-    """按引用补全提问上下文（lesson:<slug> 等）。"""
+    """按引用补全提问上下文（lesson:<slug> / textbook:<book>:<no> 等）。"""
     if not ref or ":" not in ref:
         return ""
     kind, _, key = ref.partition(":")
@@ -1517,6 +1569,28 @@ def _ask_ref_context(con, ref: str) -> str:
         if not isinstance(content, dict):
             content = {}
         return _lesson_ask_context(content, row["title"] or "", row["level"] or "")
+    if kind == "textbook":
+        parts = key.split(":")
+        if len(parts) != 2:
+            return ""
+        book, no_str = parts
+        try:
+            no = int(no_str)
+        except ValueError:
+            return ""
+        row = con.execute(
+            "SELECT title, level, content FROM textbook_lesson WHERE book=? AND lesson_no=?",
+            (book, no),
+        ).fetchone()
+        if not row:
+            return ""
+        try:
+            content = json.loads(row["content"] or "{}")
+        except Exception:
+            content = {}
+        if not isinstance(content, dict):
+            content = {}
+        return _textbook_ask_context(content, row["title"] or "", row["level"] or "")
     return ""
 
 

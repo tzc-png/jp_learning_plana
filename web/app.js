@@ -437,7 +437,7 @@ async function openLesson(slug) {
   }).join("");
 
   const vocabHtml = (c.vocab || []).map(v => `
-    <div class="lesson-vocab">
+    <div class="lesson-vocab" data-ask="${esc(`小剧场《${lesson.title}》词汇：${v.word || ""}（${v.reading || ""}）＝ ${v.meaning || v.meaning_zh || ""}${v.mnemonic ? `（记忆法：${v.mnemonic}）` : ""}`)}">
       <div class="vh">
         <span class="w jp">${esc(v.word)}</span>
         <span class="r jp">${esc(v.reading || "")}</span>
@@ -456,7 +456,8 @@ async function openLesson(slug) {
     const pattern = g.pattern || "";
     const expl = g.explanation || [g.formation, g.tip].filter(Boolean).join("；") || "";
     const examples = g.examples || [];
-    return `<div class="grammar-point">
+    const gctx = `小剧场《${lesson.title}》语法：${title}${pattern ? `（${pattern}）` : ""}${expl ? `\n讲解：${expl}` : ""}${examples.length ? `\n例句：${examples.slice(0, 2).map(e => `${e.ja || ""}${e.zh ? `（${e.zh}）` : ""}`).join("；")}` : ""}`;
+    return `<div class="grammar-point" data-ask="${esc(gctx)}">
       <div class="gp-head">
         <span class="gp-title">${esc(title)}</span>
         ${pattern ? `<span class="gp-pattern jp">${esc(pattern)}</span>` : ""}
@@ -543,7 +544,7 @@ function renderLessonQuiz(questions, slug, alreadyDone) {
       return;
     }
     const q = all[idx];
-    wrap.innerHTML = `<div class="panel">
+    wrap.innerHTML = `<div class="panel" data-ask="${esc(`小剧场小测题：${q.q}（选项：${q.choices.join(" / ")}；答案：${q.choices[q.answer]}）${q.explain ? `\n解析：${q.explain}` : ""}`)}">
       <div class="quiz-progress">第 ${idx + 1} / ${all.length} 题</div>
       <p class="quiz-q">${esc(q.q)}</p>
       <div class="choices-grid">${q.choices.map((ch, i) => `<button class="choice" data-i="${i}">${esc(ch)}</button>`).join("")}</div>
@@ -1290,7 +1291,7 @@ async function loadTextbookLessons(book) {
   if (!b) return;
   $("#textbook-count").textContent = `共 ${b.lessons.length} 课`;
   $("#textbook-lesson").innerHTML = b.lessons.map(l => `
-    <div class="card tb-lesson" data-no="${l.lesson_no}" data-ask="${esc(`课本《${l.title || ""}》第 ${l.lesson_no} 课（${b.level}）`)}">
+    <div class="card tb-lesson" data-no="${l.lesson_no}" data-ask-ref="textbook:${book}:${l.lesson_no}" data-ask="${esc(`课本《${l.title || ""}》第 ${l.lesson_no} 课（${b.level}）`)}">
       <div class="card-head">
         <span class="lesson-no">第 ${l.lesson_no} 課</span>
         <span class="jp" style="font-size:16px;font-weight:700">${esc(l.title || "（未整理）")}</span>
@@ -1333,7 +1334,7 @@ async function doDictSearch() {
     const data = await api(`/api/dict?q=${encodeURIComponent(q)}&limit=20`);
     if (!data.items.length) { $("#dict-result").innerHTML = `<div class="empty">未找到「${esc(q)}」</div>`; return; }
     $("#dict-result").innerHTML = `<div class="card">` + data.items.map(d => `
-      <div class="dict-entry" data-ask="${esc(`词典：${d.headword}（${d.reading || ""}）`)}">
+      <div class="dict-entry" data-ask="${esc(`词典：${d.headword}（${d.reading || ""}）${d.pitch ? ` · 音调 ${d.pitch}` : ""}\n${(d.content_text || "").slice(0, 800)}`)}">
         <div class="card-head">
           <span class="word jp">${esc(d.headword)}</span>
           ${d.reading && d.reading !== d.headword ? `<span class="reading jp">${esc(d.reading)}</span>` : ""}
