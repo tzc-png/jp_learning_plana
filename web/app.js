@@ -205,8 +205,8 @@ async function initVoices() {
 
 // ── 标签切换 ──────────────────────────────────────────────────────────────
 const loaders = {
-  home: loadHome, lessons: loadLessons, flashcard: loadFlash, quiz: loadQuiz,
-  dictation: loadDictation, particles: loadParticles, grammar: loadGrammarTab,
+  home: loadHome, lessons: loadLessons, flashcard: loadVocabTab,
+  dictation: loadDictation, grammar: loadGrammarTab,
   library: loadLibrary, speak: loadSpeak, settings: loadSettings, chat: loadChat, stages: loadStages,
 };
 function switchTab(name) {
@@ -286,14 +286,12 @@ async function loadHome() {
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法", badge: `${doneLessons}/${totalLessons}` },
-    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "认读单词：看词想读音和意思" },
+    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "单词卡认读 + 小测验（词义・读音 4 选 1）" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
     { tab: "grammar", icon: "法", cls: "green", t: "语法", d: "语法卡 + 语法选择测验" },
-    { tab: "quiz", icon: "?", cls: "sky", t: "小测验", d: "单词选择题：词义・读音 4 选 1" },
     { tab: "chat", icon: "话", cls: "sky", t: "对话学习", d: "和角色用日语聊天" },
     { tab: "stages", icon: "阶", cls: "sun", t: "学习阶段", d: "N5→N1 晋级考核" },
     { tab: "library", icon: "典", cls: "purple", t: "资料库", d: "单词表・语法・课本・五十音・词典・口语" },
-    { tab: "library", lib: "kana", icon: "あ", cls: "pink", t: "五十音图", d: "平假名 / 片假名对照" },
     { tab: "speak", icon: "声", cls: "sky", t: "朗读测试", d: "角色音色读日语" },
   ];
   $("#mode-grid").innerHTML = modes.map(m => `
@@ -542,6 +540,31 @@ function completeLesson(slug) {
 }
 
 // ── 单词卡 ──────────────────────────────────────────────────────────────
+// ── 单词卡 / 小测验（合并标签） ─────────────────────────────────────────────
+let vocabTool = "card";
+function applyVocabToolUI() {
+  $$("#vocab-tool button").forEach(x => x.classList.toggle("active", x.dataset.tool === vocabTool));
+  const cardPane = $("#vocab-card-pane"), quizPane = $("#vocab-quiz-pane");
+  if (cardPane) cardPane.classList.toggle("active", vocabTool === "card");
+  if (quizPane) quizPane.classList.toggle("active", vocabTool === "quiz");
+}
+function loadVocabTab() {
+  applyVocabToolUI();
+  if (vocabTool === "quiz") return loadQuiz();
+  return loadFlash();
+}
+function openVocabQuiz() {
+  vocabTool = "quiz";
+  applyVocabToolUI();
+  switchTab("flashcard");
+}
+$("#vocab-tool").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  vocabTool = b.dataset.tool;
+  loadVocabTab();
+});
+
 const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study" };
 
 async function postReview(cardId, rating) {
@@ -612,7 +635,7 @@ function renderFlash() {
       </div>
     </div>`;
     $("#flash-again").onclick = () => loadFlash(true);
-    $("#flash-to-quiz").onclick = () => switchTab("quiz");
+    $("#flash-to-quiz").onclick = () => openVocabQuiz();
     $("#flash-progress-text").textContent = "";
     return;
   }
@@ -699,7 +722,8 @@ $("#quiz-restart").addEventListener("click", () => {
 
 async function startQuiz({ level, count, daily, mode = "today" }) {
   quizState.starting = true;
-  switchTab("quiz");
+  vocabTool = "quiz";
+  applyVocabToolUI();
   quizState.level = level; quizState.daily = daily; quizState.mode = mode;
   quizState.items = []; quizState.idx = 0; quizState.correct = 0; quizState.answered = false;
   $$("#quiz-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === mode));
@@ -905,84 +929,6 @@ function renderDictation() {
   $("#dict-submit").addEventListener("click", () => check(false));
   $("#dict-skip").addEventListener("click", () => check(true));
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") check(false); });
-}
-
-// ── 助词填空 ──────────────────────────────────────────────────────────────
-const partState = { items: [], idx: 0, correct: 0, answered: false, level: "N5" };
-async function loadParticles(restart = false) {
-  if (!restart && partState.items.length) return;
-  if (["N3", "N2", "N1"].includes(partState.level)) {
-    partState.items = [];
-    $("#particle-progress-text").textContent = "";
-    $("#particle-area").innerHTML = `<div class="empty">${esc(partState.level)} 助词练习施工中，敬请期待～<br><span style="font-size:12px">（高级例句语法复杂，助词常一题多解，暂未开放）</span></div>`;
-    return;
-  }
-  $("#particle-area").innerHTML = `<div class="empty">正在挖空助词……</div>`;
-  const data = await api(`/api/particles?level=${partState.level}&count=8`);
-  partState.items = data.items || []; partState.idx = 0; partState.correct = 0; partState.answered = false;
-  renderParticle();
-}
-$("#particle-level")?.addEventListener("click", (e) => {
-  const b = e.target.closest("button");
-  if (!b) return;
-  partState.level = b.dataset.level;
-  $$("#particle-level button").forEach(x => x.classList.toggle("active", x === b));
-  partState.items = [];
-  loadParticles(true);
-});
-$("#particle-restart")?.addEventListener("click", () => loadParticles(true));
-
-function renderParticle() {
-  const area = $("#particle-area");
-  if (partState.idx >= partState.items.length) {
-    const ratio = partState.items.length ? partState.correct / partState.items.length : 0;
-    const img = ratio >= 0.75 ? "delighted" : ratio >= 0.4 ? "cheerful" : "sheepish";
-    $("#particle-progress-text").textContent = "";
-    area.innerHTML = `<div class="result-card">
-      <img src="${MASCOT(img)}" alt="">
-      <h3>${ratio >= 0.75 ? "助词大师，先生！" : ratio >= 0.4 ? "还行，助词有点内味了。" : "……助词就是这样阴险的东西。"}</h3>
-      <p>填对 ${partState.correct} / ${partState.items.length} 题</p>
-      <div class="result-actions"><button class="primary" id="part-again">换一组</button><button class="ghost" id="part-home">回小课堂</button></div>
-    </div>`;
-    $("#part-again").onclick = () => loadParticles(true);
-    $("#part-home").onclick = () => switchTab("home");
-    return;
-  }
-  partState.answered = false;
-  const it = partState.items[partState.idx];
-  $("#particle-progress-text").textContent = `第 ${partState.idx + 1} / ${partState.items.length} 题 · 答对 ${partState.correct}`;
-  area.innerHTML = `<div class="game-card">
-    <div class="panel">
-      <div class="quiz-progress">第 ${partState.idx + 1} / ${partState.items.length} 题 · 选出正确的助词</div>
-      <div class="particle-sentence jp">${esc(it.sentence)}</div>
-      <div class="particle-choices">${it.choices.map(c => `<button class="choice" data-p="${esc(c)}">${esc(c)}</button>`).join("")}</div>
-      <div class="feedback hidden" id="part-fb"></div>
-    </div>
-  </div>`;
-  $$("#particle-area .choice").forEach(btn => btn.addEventListener("click", () => {
-    if (partState.answered) return;
-    partState.answered = true;
-    const chosen = btn.dataset.p;
-    const ok = chosen === it.answer;
-    if (ok) partState.correct++;
-    recordAnswer(ok, ok ? null : { key: "particle:" + it.full, title: it.answer, detail: `${it.full}（${it.zh || ""}）` });
-    if (ok) addXp(5);
-    $$("#particle-area .choice").forEach(b => {
-      b.disabled = true;
-      if (b.dataset.p === it.answer) b.classList.add("correct");
-      else if (b.dataset.p === chosen) b.classList.add("wrong");
-      else b.classList.add("dim");
-    });
-    const fb = $("#part-fb");
-    fb.className = `feedback ${ok ? "right" : "wrong"}`;
-    fb.innerHTML = `<img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
-      <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(it.answer)}</b>。`} 原句：<span class="jp">${esc(it.full)}</span> ${it.zh ? `<br>${esc(it.zh)}` : ""}</div>`;
-    const nextWrap = document.createElement("div");
-    nextWrap.className = "quiz-next";
-    nextWrap.innerHTML = `<button class="primary">${partState.idx + 1 >= partState.items.length ? "查看结果" : "下一题 →"}</button>`;
-    nextWrap.querySelector("button").addEventListener("click", () => { partState.idx++; renderParticle(); });
-    fb.parentElement.appendChild(nextWrap);
-  }));
 }
 
 // ── 五十音 ────────────────────────────────────────────────────────────────
@@ -1997,6 +1943,7 @@ $("#speak-btn").addEventListener("click", async () => {
   await initVoices();
   const hash = location.hash.replace("#", "");
   if (hash === "kana") openLibraryTab("kana");
+  else if (hash === "quiz") openVocabQuiz();
   else if (hash && loaders[hash]) switchTab(hash);
   else loadHome();
 })();

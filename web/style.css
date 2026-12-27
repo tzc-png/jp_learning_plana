@@ -507,6 +507,8 @@ button.primary.small { padding: 5px 12px; font-size: 13px; }
 .gram-formation { margin-top: 8px; font-size: 14px; color: var(--purple); }
 .gram-expl { margin-top: 8px; font-size: 14px; line-height: 1.8; }
 .flash-back .ex { text-align: left; }
+.vocab-pane { display: none; }
+.vocab-pane.active { display: block; }
 .gram-notes { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .gram-notes img { height: 64px; border-radius: 10px; border: 1px solid var(--line); object-fit: cover; }
 .tb-lesson { cursor: pointer; }
