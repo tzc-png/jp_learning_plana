@@ -333,7 +333,7 @@ async function loadHome() {
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法" },
-    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "单词卡认读 + 小测验（词义・读音 4 选 1）" },
+    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "单词卡认读 + 小测验（每题 4 选 1）" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
     { tab: "grammar", icon: "法", cls: "green", t: "语法", d: "语法卡 + 语法选择测验" },
     { tab: "chat", icon: "话", cls: "sky", t: "对话学习", d: "和角色用日语聊天" },
