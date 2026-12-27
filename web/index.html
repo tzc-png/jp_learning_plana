@@ -165,6 +165,12 @@
   <!-- 听写 -->
   <section id="view-dictation" class="view">
     <div class="toolbar">
+      <div class="seg" id="dict-mode">
+        <button data-mode="today" class="active">今日练习</button>
+        <button data-mode="random">随机练习</button>
+      </div>
+    </div>
+    <div class="toolbar">
       <div class="seg" id="dict-level">
         <button data-level="N5" class="active">N5</button>
         <button data-level="N4">N4</button>
@@ -172,13 +178,8 @@
         <button data-level="N2">N2</button>
         <button data-level="N1">N1</button>
       </div>
-      <div class="seg" id="dict-mode">
-        <button data-mode="today" class="active">今日练习</button>
-        <button data-mode="random">随机练习</button>
-      </div>
       <span class="hint" id="dict-progress-text"></span>
       <span class="spacer"></span>
-      <button id="dict-restart" class="ghost small">换一组</button>
     </div>
     <div id="dict-area"></div>
   </section>
@@ -190,16 +191,18 @@
         <button data-tool="card" class="active">语法卡</button>
         <button data-tool="quiz">语法测验</button>
       </div>
+      <div class="seg" id="grammar-sub">
+        <button data-sub="today" class="active">今日学习</button>
+        <button data-sub="free">自由练习</button>
+      </div>
+    </div>
+    <div class="toolbar">
       <div class="seg" id="grammar-level">
         <button data-level="N5" class="active">N5</button>
         <button data-level="N4">N4</button>
         <button data-level="N3">N3</button>
         <button data-level="N2">N2</button>
         <button data-level="N1">N1</button>
-      </div>
-      <div class="seg" id="grammar-sub">
-        <button data-sub="today" class="active">今日学习</button>
-        <button data-sub="free">自由练习</button>
       </div>
       <span class="hint" id="grammar-progress-text"></span>
       <span class="spacer"></span>

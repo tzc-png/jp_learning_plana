@@ -1131,10 +1131,12 @@ def daily_today(level: str = "N5"):
         tasks = user_progress.today_tasks(con)
         defaults = _daily_defaults(con, level)
         for t in tasks:
-            if t["done"]:
-                continue
             d = defaults.get(t["task"], {})
             total = d.get("total", 0)
+            if t["done"]:
+                if t["progress"] is None and total <= 0:
+                    t["progress"] = {"cur": 0, "total": 0}
+                continue
             prog = t["progress"]
             if prog and prog.get("total", 0) <= 0:
                 prog = None
@@ -1142,6 +1144,7 @@ def daily_today(level: str = "N5"):
             if prog is None:
                 if d.get("done_if_zero") and total <= 0:
                     t["done"] = True
+                    t["progress"] = {"cur": 0, "total": 0}
                 elif total > 0:
                     t["progress"] = {"cur": 0, "total": total}
         return {"tasks": tasks}

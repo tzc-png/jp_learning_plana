@@ -285,7 +285,7 @@ function renderHomeDaily(tasks) {
   box.innerHTML = `<div class="daily-head"><span class="daily-title">今日日常</span><span class="hint">点一下直接去做</span></div>
     <div class="daily-list">${tasks.map(x => {
       const p = x.progress;
-      const prog = (p && p.total > 0) ? `<span class="daily-progress">${p.cur}/${p.total}</span>` : "";
+      const prog = p ? `<span class="daily-progress">${p.cur}/${p.total}</span>` : "";
       return `<button class="daily-item ${x.done ? "done" : "todo"}" data-daily-task="${x.task}">
         <span class="daily-mark">${x.done ? "✓" : "✗"}</span><span>${esc(x.label)}</span>${prog}
       </button>`;
@@ -899,7 +899,6 @@ $("#dict-level").addEventListener("click", (e) => {
   $$("#dict-level button").forEach(x => x.classList.toggle("active", x === b));
   loadDictation(true);
 });
-$("#dict-restart").addEventListener("click", () => loadDictation(true));
 
 function renderDictation() {
   const area = $("#dict-area");
