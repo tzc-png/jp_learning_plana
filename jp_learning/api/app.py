@@ -1406,6 +1406,14 @@ def chat_history(character: str = "plana"):
         con.close()
 
 
+def _context_overflow_msg(e: LLMError) -> str | None:
+    """识别「上下文超长」类错误，给出可操作的提示。"""
+    msg = str(e).lower()
+    if any(k in msg for k in ("context", "maximum", "too long", "token")):
+        return "上下文过长，请在设置里调低相关轮数/数量，或删除部分记录后再试"
+    return None
+
+
 @app.post("/api/chat")
 def chat_send(req: ChatReq):
     con = _db()
@@ -1415,6 +1423,9 @@ def chat_send(req: ChatReq):
         except ValueError as e:
             raise HTTPException(400, str(e))
         except LLMError as e:
+            hint = _context_overflow_msg(e)
+            if hint:
+                raise HTTPException(400, "对话上下文过长，请到设置里调低「对话上下文」轮数，或删除部分聊天记录后再试")
             raise HTTPException(503, f"对话服务暂时不可用：{e}")
     finally:
         con.close()
@@ -1618,6 +1629,9 @@ def ask_question(req: AskReq):
     try:
         answer = (LLMClient().chat(msgs, temperature=0.4, max_tokens=900) or "").strip()
     except LLMError as e:
+        hint = _context_overflow_msg(e)
+        if hint:
+            raise HTTPException(400, "提问内容过长，请换个更短的问题或选择更小的上下文范围")
         raise HTTPException(503, f"提问服务暂时不可用：{e}")
     if not answer:
         raise HTTPException(502, "模型没有返回内容")

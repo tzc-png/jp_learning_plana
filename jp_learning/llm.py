@@ -60,6 +60,16 @@ class LLMClient:
                                timeout=timeout or self.cfg.llm.timeout)
                 r.raise_for_status()
                 return r.json()["choices"][0]["message"]["content"]
+            except httpx.HTTPStatusError as e:
+                # 4xx 是请求本身的问题（如上下文超长/参数错误），重试无意义
+                if 400 <= e.response.status_code < 500:
+                    detail = ""
+                    try:
+                        detail = e.response.text
+                    except Exception:
+                        detail = str(e)
+                    raise LLMError(detail or str(e))
+                last_err = e
             except Exception as e:  # 网络/限流重试
                 last_err = e
         raise LLMError(str(last_err))
