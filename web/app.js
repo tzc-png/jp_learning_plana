@@ -259,11 +259,21 @@ $("#clear-mistakes").addEventListener("click", async () => {
 });
 
 // ── 每日日常（首页清单） ───────────────────────────────────────────────────
-function markDaily(task) {
+function markDaily(task, cur, total) {
+  const body = { task };
+  if (cur != null && total != null) { body.cur = cur; body.total = total; }
   api("/api/daily/done", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ task }),
+    body: JSON.stringify(body),
+    keepalive: true,
+  }).catch(() => {});
+}
+function markDailyProgress(task, cur, total) {
+  api("/api/daily/progress", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ task, cur, total }),
     keepalive: true,
   }).catch(() => {});
 }
@@ -272,10 +282,13 @@ function renderHomeDaily(tasks) {
   if (!box) return;
   if (!tasks || !tasks.length) { box.innerHTML = ""; return; }
   box.innerHTML = `<div class="daily-head"><span class="daily-title">今日日常</span><span class="hint">点一下直接去做</span></div>
-    <div class="daily-list">${tasks.map(x => `
-      <button class="daily-item ${x.done ? "done" : "todo"}" data-daily-task="${x.task}">
-        <span class="daily-mark">${x.done ? "✓" : "✗"}</span><span>${esc(x.label)}</span>
-      </button>`).join("")}</div>`;
+    <div class="daily-list">${tasks.map(x => {
+      const p = x.progress;
+      const prog = (p && p.total > 0) ? `<span class="daily-progress">${p.cur}/${p.total}</span>` : "";
+      return `<button class="daily-item ${x.done ? "done" : "todo"}" data-daily-task="${x.task}">
+        <span class="daily-mark">${x.done ? "✓" : "✗"}</span><span>${esc(x.label)}</span>${prog}
+      </button>`;
+    }).join("")}</div>`;
   $$("#home-daily .daily-item").forEach(b => b.addEventListener("click", () => gotoDailyTask(b.dataset.dailyTask)));
 }
 function gotoDailyTask(task) {
@@ -315,9 +328,6 @@ async function loadHome() {
     <div class="stat-card"><div class="num">${(s.learning || 0) + (s.review || 0) + (s.relearning || 0)}</div><div class="lbl">学习中单词</div></div>
     <div class="stat-card"><div class="num">${(s.grammar_learning || 0) + (s.grammar_review || 0) + (s.grammar_relearning || 0)}</div><div class="lbl">学习中语法</div></div>`;
 
-  const btnDaily = $("#btn-daily");
-  btnDaily.textContent = `今日学习：单词 ${t.new_today || 0}/${t.daily_new || 10} · 语法 ${t.grammar_today || 0}/${t.grammar_daily_new || 5} · 复习 ${(t.review_due || 0) + (t.grammar_review_due || 0)}`;
-  btnDaily.title = `${state.defaultLevel} 还有 ${t.new_pool || 0} 个新词、${t.grammar_pool || 0} 个新语法可学`;
 
   let dailyTasks = [];
   try { dailyTasks = (await api("/api/daily/today")).tasks || []; } catch {}
@@ -342,12 +352,6 @@ async function loadHome() {
   renderMistakes();
 }
 
-$("#btn-daily").addEventListener("click", () => {
-  flash.mode = "study";
-  $$("#flash-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === "study"));
-  flash.items = [];
-  switchTab("flashcard");
-});
 $("#btn-lesson-continue").addEventListener("click", async () => {
   try {
     const list = await api("/api/lessons");
@@ -652,7 +656,7 @@ $("#flash-restart").addEventListener("click", () => loadFlash(true));
 function renderFlash() {
   const area = $("#flash-area");
   if (flash.idx >= flash.items.length) {
-    if (flash.mode === "study") markDaily("vocab_card");
+    if (flash.mode === "study") markDaily("vocab_card", flash.items.length, flash.items.length);
     if (flash.items.length === 0) {
       area.innerHTML = `<div class="result-card">
         <img src="${MASCOT("delighted")}" alt="">
@@ -682,6 +686,7 @@ function renderFlash() {
   }
   const v = flash.items[flash.idx];
   const ex = (v.examples || [])[0];
+  if (flash.mode === "study") markDailyProgress("vocab_card", flash.idx, flash.items.length);
   $("#flash-progress-text").textContent = `${flash.idx + 1} / ${flash.items.length} · 记住 ${flash.know}`;
   area.innerHTML = `<div class="flash-wrap">
     <div class="flash-progressbar"><i style="width:${(flash.idx / flash.items.length) * 100}%"></i></div>
@@ -775,7 +780,7 @@ async function startQuiz({ level, count, daily, mode = "today" }) {
     quizState.items = data.items || [];
     if (!quizState.items.length && mode === "today") {
       quizState.starting = false;
-      markDaily("vocab_quiz");
+      markDaily("vocab_quiz", 0, 0);
       $("#quiz-progress-text").textContent = "";
       $("#quiz-area").innerHTML = `<div class="result-card">
         <img src="${MASCOT("cheerful")}" alt="">
@@ -799,6 +804,7 @@ function renderQuizQuestion() {
   if (quizState.idx >= quizState.items.length) { renderQuizResult(); return; }
   const q = quizState.items[quizState.idx];
   quizState.answered = false;
+  if (quizState.mode === "today" && !quizState.daily) markDailyProgress("vocab_quiz", quizState.idx, quizState.items.length);
   $("#quiz-progress-text").textContent = `${quizState.daily ? "每日挑战 · " : ""}第 ${quizState.idx + 1} / ${quizState.items.length} 题 · 答对 ${quizState.correct}`;
   area.innerHTML = `<div class="game-card">
     <div class="flash-progressbar"><i style="width:${(quizState.idx / quizState.items.length) * 100}%"></i></div>
@@ -840,8 +846,8 @@ function renderQuizQuestion() {
 }
 
 function renderQuizResult() {
-  if (quizState.mode === "today" && !quizState.daily) markDaily("vocab_quiz");
   const total = quizState.items.length;
+  if (quizState.mode === "today" && !quizState.daily) markDaily("vocab_quiz", total, total);
   const correct = quizState.correct;
   const ratio = total ? correct / total : 0;
   const img = ratio >= 0.8 ? "delighted" : ratio >= 0.5 ? "cheerful" : "sheepish";
@@ -912,7 +918,7 @@ function renderDictation() {
     return;
   }
   if (dictState.idx >= dictState.items.length) {
-    if (dictState.mode === "today") markDaily("dictation");
+    if (dictState.mode === "today") markDaily("dictation", dictState.items.length, dictState.items.length);
     const ratio = dictState.items.length ? dictState.correct / dictState.items.length : 0;
     const img = ratio >= 0.75 ? "delighted" : ratio >= 0.4 ? "cheerful" : "sheepish";
     $("#dict-progress-text").textContent = "";
@@ -930,6 +936,7 @@ function renderDictation() {
     return;
   }
   dictState.answered = false;
+  if (dictState.mode === "today") markDailyProgress("dictation", dictState.idx, dictState.items.length);
   const it = dictState.items[dictState.idx];
   $("#dict-progress-text").textContent = `第 ${dictState.idx + 1} / ${dictState.items.length} 题 · 听对 ${dictState.correct}`;
   area.innerHTML = `<div class="dict-card">
@@ -1706,7 +1713,7 @@ async function startGrammarCards() {
 function renderGrammarCard() {
   const area = $("#grammar-area");
   if (gramCard.idx >= gramCard.items.length) {
-    if (gramState.sub === "today") markDaily("grammar_card");
+    if (gramState.sub === "today") markDaily("grammar_card", gramCard.items.length, gramCard.items.length);
     $("#grammar-progress-text").textContent = "";
     if (!gramCard.items.length) {
       area.innerHTML = `<div class="result-card">
@@ -1735,6 +1742,7 @@ function renderGrammarCard() {
   const g = gramCard.items[gramCard.idx];
   const exs = g.examples || [];
   const ex = exs[0];
+  if (gramState.sub === "today") markDailyProgress("grammar_card", gramCard.idx, gramCard.items.length);
   $("#grammar-progress-text").textContent = `${gramCard.idx + 1} / ${gramCard.items.length} · 记住 ${gramCard.known}`;
   area.innerHTML = `<div class="flash-wrap">
     <div class="flash-progressbar"><i style="width:${(gramCard.idx / gramCard.items.length) * 100}%"></i></div>
@@ -1802,7 +1810,7 @@ async function startGrammarQuiz() {
   }
   gramQuiz.items = data.items || [];
   if (!gramQuiz.items.length) {
-    if (gramState.sub === "today") markDaily("grammar_quiz");
+    if (gramState.sub === "today") markDaily("grammar_quiz", 0, 0);
     $("#grammar-area").innerHTML = gramState.sub === "today"
       ? `<div class="result-card"><img src="${MASCOT("cheerful")}" alt=""><h3>今日语法练习完成！</h3>
          <p>今天的新语法和到期复习都清完了。可以切到「随机练习」巩固一下，或先去「语法卡」学几个新语法。</p></div>`
@@ -1816,6 +1824,7 @@ function renderGrammarQuiz() {
   if (gramQuiz.idx >= gramQuiz.items.length) { renderGrammarQuizResult(); return; }
   const q = gramQuiz.items[gramQuiz.idx];
   gramQuiz.answered = false;
+  if (gramState.sub === "today") markDailyProgress("grammar_quiz", gramQuiz.idx, gramQuiz.items.length);
   $("#grammar-progress-text").textContent = `第 ${gramQuiz.idx + 1} / ${gramQuiz.items.length} 题 · 答对 ${gramQuiz.correct}`;
   area.innerHTML = `<div class="game-card">
     <div class="flash-progressbar"><i style="width:${(gramQuiz.idx / gramQuiz.items.length) * 100}%"></i></div>
@@ -1854,8 +1863,8 @@ function renderGrammarQuiz() {
   }));
 }
 function renderGrammarQuizResult() {
-  if (gramState.sub === "today") markDaily("grammar_quiz");
   const total = gramQuiz.items.length;
+  if (gramState.sub === "today") markDaily("grammar_quiz", total, total);
   const ratio = total ? gramQuiz.correct / total : 0;
   $("#grammar-progress-text").textContent = "";
   $("#grammar-area").innerHTML = `<div class="result-card">

@@ -143,12 +143,37 @@ TASKS = [
 TASK_LABELS = dict(TASKS)
 
 
-def mark_task_done(con, task: str) -> dict:
+def mark_task_progress(con, task: str, cur: int, total: int) -> dict:
+    """记录今日日常的进行中进度（已完成的任务不覆盖）。"""
     today = date.today().isoformat()
+    cur = max(0, int(cur))
+    total = max(0, int(total))
     con.execute(
-        "INSERT INTO daily_task(date, task, done_at) VALUES(?,?,?) "
-        "ON CONFLICT(date, task) DO UPDATE SET done_at=excluded.done_at",
-        (today, task, _now()),
+        "INSERT INTO daily_task(date, task, done_at, progress_cur, progress_total) VALUES(?,?, '', ?, ?) "
+        "ON CONFLICT(date, task) DO UPDATE SET "
+        "progress_cur=excluded.progress_cur, progress_total=excluded.progress_total "
+        "WHERE daily_task.done_at = ''",
+        (today, task, cur, total),
+    )
+    con.commit()
+    return {"date": today, "task": task, "cur": cur, "total": total}
+
+
+def mark_task_done(con, task: str, cur: int | None = None, total: int | None = None) -> dict:
+    today = date.today().isoformat()
+    row = con.execute("SELECT progress_cur, progress_total FROM daily_task WHERE date=? AND task=?", (today, task)).fetchone()
+    if cur is None or total is None:
+        if row and row["progress_cur"] is not None:
+            cur, total = row["progress_cur"], row["progress_total"]
+        else:
+            cur, total = None, None
+    con.execute(
+        "INSERT INTO daily_task(date, task, done_at, progress_cur, progress_total) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(date, task) DO UPDATE SET "
+        "done_at=CASE WHEN daily_task.done_at = '' THEN excluded.done_at ELSE daily_task.done_at END, "
+        "progress_cur=COALESCE(excluded.progress_cur, daily_task.progress_cur), "
+        "progress_total=COALESCE(excluded.progress_total, daily_task.progress_total)",
+        (today, task, _now(), cur, total),
     )
     con.commit()
     return {"date": today, "task": task}
@@ -156,8 +181,16 @@ def mark_task_done(con, task: str) -> dict:
 
 def today_tasks(con) -> list[dict]:
     today = date.today().isoformat()
-    done = {r["task"] for r in con.execute("SELECT task FROM daily_task WHERE date=?", (today,))}
-    return [{"task": k, "label": v, "done": k in done} for k, v in TASKS]
+    rows = {r["task"]: r for r in con.execute("SELECT task, done_at, progress_cur, progress_total FROM daily_task WHERE date=?", (today,))}
+    out = []
+    for k, v in TASKS:
+        r = rows.get(k)
+        done = bool(r and r["done_at"])
+        prog = None
+        if r and r["progress_cur"] is not None and r["progress_total"] is not None:
+            prog = {"cur": r["progress_cur"], "total": r["progress_total"]}
+        out.append({"task": k, "label": v, "done": done, "progress": prog})
+    return out
 
 
 def is_empty(p: dict) -> bool:

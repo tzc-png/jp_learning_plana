@@ -1052,6 +1052,8 @@ def progress_import(req: ImportReq):
 
 class DailyTaskReq(BaseModel):
     task: str
+    cur: int | None = None
+    total: int | None = None
 
 
 @app.get("/api/daily/today")
@@ -1069,7 +1071,20 @@ def daily_done(req: DailyTaskReq):
         raise HTTPException(400, "未知日常任务")
     con = _db()
     try:
-        return user_progress.mark_task_done(con, req.task)
+        return user_progress.mark_task_done(con, req.task, req.cur, req.total)
+    finally:
+        con.close()
+
+
+@app.post("/api/daily/progress")
+def daily_progress(req: DailyTaskReq):
+    if req.task not in user_progress.TASK_LABELS:
+        raise HTTPException(400, "未知日常任务")
+    if req.cur is None or req.total is None:
+        raise HTTPException(400, "缺少进度")
+    con = _db()
+    try:
+        return user_progress.mark_task_progress(con, req.task, req.cur, req.total)
     finally:
         con.close()
 

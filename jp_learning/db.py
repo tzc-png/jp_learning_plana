@@ -226,7 +226,9 @@ CREATE TABLE IF NOT EXISTS user_state (
 CREATE TABLE IF NOT EXISTS daily_task (
     date TEXT NOT NULL,
     task TEXT NOT NULL,
-    done_at TEXT NOT NULL,
+    done_at TEXT NOT NULL DEFAULT '',
+    progress_cur INTEGER,
+    progress_total INTEGER,
     PRIMARY KEY (date, task)
 );
 
@@ -280,6 +282,11 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
         ).fetchone()
         if not has_stage or not has_exam or not has_progress or not has_entry or not has_task or not has_textbook:
             con.executescript(SCHEMA)
+            con.commit()
+        tcols = {r[1] for r in con.execute("PRAGMA table_info(daily_task)")}
+        if tcols and "progress_cur" not in tcols:
+            con.execute("ALTER TABLE daily_task ADD COLUMN progress_cur INTEGER")
+            con.execute("ALTER TABLE daily_task ADD COLUMN progress_total INTEGER")
             con.commit()
     except sqlite3.Error:
         pass
