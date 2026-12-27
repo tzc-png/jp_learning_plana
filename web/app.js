@@ -1414,8 +1414,15 @@ const chatState = {
   messages: [], sending: false, bound: false,
 };
 function chatJa(text) {
-  const ja = String(text || "").split("\n").filter(l => !/^中文[:：]/.test(l.trim())).join(" ").trim();
-  return ja || text;
+  const ja = String(text || "")
+    .split("\n")
+    .filter(l => !/^(中文|纠正)[:：]/.test(l.trim()))
+    .join(" ")
+    .trim()
+    // 去掉给学习者看的假名注音「今日（きょう）」，避免 TTS 把汉字和读音各读一遍
+    .replace(/（[ぁ-んァ-ヶー・]*）/g, "")
+    .replace(/\([ぁ-んァ-ヶー・]*\)/g, "");
+  return ja || String(text || "").trim();
 }
 function renderChatChars() {
   $("#chat-chars").innerHTML = Object.entries(CHAT_CHARS).map(([k, v]) => `
@@ -2179,6 +2186,124 @@ $("#speak-btn").addEventListener("click", async () => {
   } finally {
     btn.disabled = false;
   }
+});
+
+// ── 全局提问 ──────────────────────────────────────────────────────────────
+function activeTab() {
+  return document.querySelector("#tabs button.active")?.dataset.tab || "home";
+}
+function captureAskContext() {
+  const tab = activeTab();
+  const out = [];
+  const push = (s) => { if (s && String(s).trim()) out.push(String(s).trim()); };
+  if (tab === "flashcard") {
+    if (vocabTool === "card") {
+      push(`模块：单词（单词卡）`);
+      push(`等级：${flash.level || ""}`);
+      const v = flash.items && flash.items[flash.idx];
+      if (v) {
+        push(`当前单词：${v.word}（${v.reading || ""}）＝ ${v.meanings_zh || ""}`);
+        if (v.pos_zh) push(`词性：${v.pos_zh}`);
+        if (v.pitch) push(`音调：${v.pitch}`);
+      }
+    } else {
+      push(`模块：单词（单词测验）`);
+      push(`等级：${quizState.level || ""}`);
+      const q = quizState.items && quizState.items[quizState.idx];
+      if (q) {
+        push(`题目：${q.q}`);
+        if (q.choices) push(`选项：${q.choices.join(" / ")}`);
+        if (q.choices && q.choices[q.answer] != null) push(`正确答案：${q.choices[q.answer]}`);
+        if (q.meaning_zh) push(`相关词义：${q.meaning_zh}`);
+      }
+    }
+  } else if (tab === "grammar") {
+    if (gramState.tool === "card") {
+      push(`模块：语法（语法卡）`);
+      push(`等级：${gramState.level || ""}`);
+      const g = gramCard.items && gramCard.items[gramCard.idx];
+      if (g) {
+        push(`语法点：${g.pattern || ""}`);
+        if (g.meaning_zh) push(`含义：${g.meaning_zh}`);
+        if (g.formation) push(`接续：${g.formation}`);
+        if (g.explanation_zh) push(`讲解：${g.explanation_zh}`);
+      }
+    } else {
+      push(`模块：语法（语法测验）`);
+      push(`等级：${gramState.level || ""}`);
+      const q = gramQuiz.items && gramQuiz.items[gramQuiz.idx];
+      if (q) {
+        push(`题目：${q.q}`);
+        if (q.choices) push(`选项：${q.choices.join(" / ")}`);
+        if (q.choices && q.choices[q.answer] != null) push(`正确答案：${q.choices[q.answer]}`);
+        if (q.explanation) push(`解析：${q.explanation}`);
+      }
+    }
+  } else if (tab === "dictation") {
+    push(`模块：听写`);
+    push(`等级：${dictState.level || ""}`);
+    const it = dictState.items && dictState.items[dictState.idx];
+    if (it) push(`当前词：${it.word}（${it.reading || ""}）＝ ${it.meanings_zh || ""}`);
+  } else if (tab === "chat") {
+    push(`模块：对话（角色 ${CHAT_CHARS[chatState.character]?.zh || ""}，难度 ${chatState.level || ""}）`);
+    (chatState.messages || []).slice(-4).forEach(m =>
+      push(`${m.role === "user" ? "我" : "对方"}：${m.content}`));
+  } else if (tab === "lessons") {
+    push(`模块：小剧场`);
+  } else if (tab === "library") {
+    push(`模块：资料库（等级 ${state.defaultLevel || ""}）`);
+  } else if (tab === "stages") {
+    push(`模块：学习阶段`);
+  } else if (tab === "speak") {
+    push(`模块：朗读`);
+  } else if (tab === "settings") {
+    push(`模块：设置`);
+  } else {
+    push(`模块：小课堂`);
+  }
+  return out.join("\n");
+}
+function openAsk() {
+  $("#ask-context").textContent = captureAskContext() || "（当前页面没有可捕获的上下文）";
+  $("#ask-answer").classList.add("hidden");
+  $("#ask-answer").innerHTML = "";
+  $("#ask-overlay").classList.remove("hidden");
+  setTimeout(() => $("#ask-input").focus(), 0);
+}
+function closeAsk() {
+  $("#ask-overlay").classList.add("hidden");
+}
+async function submitAsk() {
+  const question = $("#ask-input").value.trim();
+  if (!question) { toast("请先输入问题"); return; }
+  const context = $("#ask-context").textContent;
+  const btn = $("#ask-submit");
+  const ans = $("#ask-answer");
+  btn.disabled = true;
+  ans.classList.remove("hidden");
+  ans.innerHTML = `<div class="empty">正在思考……</div>`;
+  try {
+    const r = await api("/api/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ context, question }),
+    });
+    ans.innerHTML = `<div class="ask-answer-text">${esc(r.answer).replace(/\n/g, "<br>")}</div>`;
+  } catch (e) {
+    ans.innerHTML = `<div class="empty">提问失败：${esc(errMsg(e))}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+$("#ask-fab").addEventListener("click", openAsk);
+$("#ask-close").addEventListener("click", closeAsk);
+$("#ask-overlay").addEventListener("click", (e) => { if (e.target === $("#ask-overlay")) closeAsk(); });
+$("#ask-submit").addEventListener("click", submitAsk);
+$("#ask-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submitAsk(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#ask-overlay").classList.contains("hidden")) closeAsk();
 });
 
 // ── 启动 ──────────────────────────────────────────────────────────────────

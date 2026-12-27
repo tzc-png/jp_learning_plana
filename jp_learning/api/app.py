@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from .. import chat, progress as user_progress, srs, stages, tts
 from ..config import load_config
 from ..db import connect
-from ..llm import LLMError
+from ..llm import LLMClient, LLMError
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WEB_DIR = ROOT / "web"
@@ -1422,6 +1422,45 @@ def chat_clear(character: str = ""):
         return {"deleted": chat.clear_messages(con, character or None)}
     finally:
         con.close()
+
+
+# ── 全局提问 ────────────────────────────────────────────────────────────────
+
+class AskReq(BaseModel):
+    context: str = ""
+    question: str = ""
+
+
+_ASK_SYSTEM = (
+    "你是一名耐心的日语学习助教。学生正在看某个学习内容，会就「这里为什么是这样」"
+    "提出具体问题。请：\n"
+    "1. 只用中文回答（除非学生要求日语），直接、清楚地解释原因、用法、区别，必要时举简单例句。\n"
+    "2. 结合学生提供的「正在看的内容」来回答，不要泛泛而谈。\n"
+    "3. 例句可以给日语，但讲解部分必须用中文。\n"
+    "4. 只回答学生的问题，不要输出任何格式说明、不要复述「正在看的内容」。"
+)
+
+
+@app.post("/api/ask")
+def ask_question(req: AskReq):
+    question = (req.question or "").strip()
+    if not question:
+        raise HTTPException(400, "问题不能为空")
+    if len(question) > 2000:
+        raise HTTPException(400, "问题太长了")
+    context = (req.context or "").strip()
+    msgs = [{"role": "system", "content": _ASK_SYSTEM}]
+    if context:
+        msgs.append({"role": "user", "content": f"我正在看的内容：\n{context}\n\n我的问题：{question}"})
+    else:
+        msgs.append({"role": "user", "content": question})
+    try:
+        answer = (LLMClient().chat(msgs, temperature=0.4, max_tokens=900) or "").strip()
+    except LLMError as e:
+        raise HTTPException(503, f"提问服务暂时不可用：{e}")
+    if not answer:
+        raise HTTPException(502, "模型没有返回内容")
+    return {"answer": answer}
 
 
 app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")

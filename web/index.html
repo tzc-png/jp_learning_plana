@@ -466,6 +466,26 @@
 </footer>
 
 <div id="toast" class="toast"></div>
+
+<!-- 全局提问 -->
+<button id="ask-fab" class="ask-fab" title="提问（全局可用）">提问</button>
+<div id="ask-overlay" class="ask-overlay hidden">
+  <div class="ask-dialog">
+    <div class="ask-head">
+      <h3>提问</h3>
+      <button id="ask-close" class="ghost small" title="关闭（Esc）">&times;</button>
+    </div>
+    <div class="ask-context">
+      <span class="ask-ctx-label">关于：</span>
+      <div id="ask-context" class="ask-ctx-text"></div>
+    </div>
+    <textarea id="ask-input" rows="3" placeholder="输入你的问题，例如：这里的「に」为什么用に而不是で？"></textarea>
+    <div class="ask-actions">
+      <button id="ask-submit" class="primary">提问</button>
+    </div>
+    <div id="ask-answer" class="ask-answer hidden"></div>
+  </div>
+</div>
 <script src="/static/app.js"></script>
 </body>
 </html>

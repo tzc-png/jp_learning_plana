@@ -569,3 +569,43 @@ button.primary.small { padding: 5px 12px; font-size: 13px; }
 }
 .card-kind.new { background: var(--sky-soft); color: var(--sky); }
 .card-kind.review { background: var(--sun-soft); color: #b77a12; }
+
+/* ── 全局提问 ── */
+.ask-fab {
+  position: fixed; right: 20px; bottom: 20px; z-index: 90;
+  border: 0; border-radius: 999px; padding: 12px 18px;
+  background: linear-gradient(135deg, var(--pink), var(--purple)); color: #fff;
+  font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer;
+  box-shadow: 0 6px 18px rgba(140, 90, 170, .30);
+}
+.ask-fab:hover { transform: translateY(-1px); }
+.ask-overlay {
+  position: fixed; inset: 0; z-index: 100;
+  background: rgba(58, 45, 77, .32);
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+}
+.ask-dialog {
+  width: min(560px, 100%); background: var(--paper); border-radius: 20px;
+  box-shadow: var(--shadow); padding: 20px; max-height: 86vh; overflow-y: auto;
+}
+.ask-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.ask-head h3 { margin: 0; }
+.ask-context {
+  display: flex; gap: 8px; align-items: flex-start;
+  background: var(--purple-soft); border-radius: 12px; padding: 10px 12px; margin-bottom: 12px;
+  font-size: 13px;
+}
+.ask-ctx-label { color: var(--purple); font-weight: 700; flex: none; }
+.ask-ctx-text { white-space: pre-wrap; word-break: break-word; color: var(--ink); }
+.ask-dialog textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; min-height: 72px;
+  font-family: inherit; font-size: 14px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--bg);
+}
+.ask-dialog textarea:focus { outline: none; border-color: var(--purple); }
+.ask-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
+.ask-answer {
+  margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 12px;
+  font-size: 14px; white-space: pre-wrap; word-break: break-word;
+}
+.ask-answer .ask-answer-text { line-height: 1.7; }
