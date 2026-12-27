@@ -18,7 +18,7 @@
   <nav class="tabs" id="tabs">
     <button data-tab="home" class="active">小课堂</button>
     <button data-tab="lessons">小剧场</button>
-    <button data-tab="flashcard">单词卡</button>
+    <button data-tab="flashcard">单词</button>
     <button data-tab="grammar">语法</button>
     <button data-tab="dictation">听写</button>
     <button data-tab="chat">对话</button>
@@ -143,17 +143,17 @@
     <div id="stage-exam" class="hidden"></div>
   </section>
 
-  <!-- 单词卡 / 小测验 -->
+  <!-- 单词（单词卡 + 单词测验） -->
   <section id="view-flashcard" class="view">
     <div class="view-head">
-      <h2>单词卡 / 小测验</h2>
-      <p class="hint">今日学习 = 到期复习 + 每日新词（复习卡在前、新卡在后）；自由练习随机浏览；小测验为单词选择题：每题 4 个选项选 1 个正确答案（题型混合：看词选义、看义选词、看词选读音），今日学习只考今日单词队列。</p>
+      <h2>单词</h2>
+      <p class="hint">今日学习 = 到期复习 + 每日新词（复习卡在前、新卡在后）；自由练习随机浏览；单词测验为选择题：每题 4 个选项选 1 个正确答案（题型混合：看词选义、看义选词、看词选读音），今日学习只考今日单词队列。</p>
     </div>
 
     <div class="toolbar">
       <div class="seg" id="vocab-tool">
         <button data-tool="card" class="active">单词卡</button>
-        <button data-tool="quiz">小测验</button>
+        <button data-tool="quiz">单词测验</button>
       </div>
       <div class="seg" id="word-sub">
         <button data-sub="today" class="active">今日学习</button>
@@ -353,7 +353,7 @@
         <div class="setting-row">
           <div class="setting-label">
             <strong>默认等级</strong>
-            <span class="hint">单词卡、测验、听写默认使用的 JLPT 等级</span>
+            <span class="hint">单词、语法、听写默认使用的 JLPT 等级</span>
           </div>
           <div class="seg" id="settings-level">
             <button data-level="N5" class="active">N5</button>
@@ -405,6 +405,39 @@
           <div class="settings-inline">
             <input type="number" id="settings-daily-grammar" min="1" max="30" step="1">
             <button id="settings-daily-grammar-save" class="ghost small">保存</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>每日单词测验题数</strong>
+            <span class="hint">「今日学习」里单词测验每天出多少题（1–30，默认 8）</span>
+          </div>
+          <div class="settings-inline">
+            <input type="number" id="settings-daily-quiz" min="1" max="30" step="1">
+            <button id="settings-daily-quiz-save" class="ghost small">保存</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>每日语法测验题数</strong>
+            <span class="hint">「今日学习」里语法测验每天出多少题（1–30，默认 8）</span>
+          </div>
+          <div class="settings-inline">
+            <input type="number" id="settings-daily-grammar-quiz" min="1" max="30" step="1">
+            <button id="settings-daily-grammar-quiz-save" class="ghost small">保存</button>
+          </div>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
+            <strong>每日听写题数</strong>
+            <span class="hint">「今日学习」里听写每天出多少题（1–30，默认 8）</span>
+          </div>
+          <div class="settings-inline">
+            <input type="number" id="settings-daily-dictation" min="1" max="30" step="1">
+            <button id="settings-daily-dictation-save" class="ghost small">保存</button>
           </div>
         </div>
 

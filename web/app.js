@@ -35,6 +35,16 @@ const state = {
   lessonSource: "self",
 };
 
+const dailyCounts = { quiz: 8, grammar_quiz: 8, dictation: 8 };
+async function refreshDailyCounts() {
+  try {
+    const s = await api("/api/settings");
+    dailyCounts.quiz = s.daily_quiz || 8;
+    dailyCounts.grammar_quiz = s.daily_grammar_quiz || 8;
+    dailyCounts.dictation = s.daily_dictation || 8;
+  } catch {}
+}
+
 function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
@@ -334,7 +344,7 @@ async function loadHome() {
 
   const modes = [
     { tab: "lessons", icon: "剧", cls: "pink", t: "小剧场", d: "搞笑情景学语法" },
-    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词卡", d: "单词卡认读 + 小测验（每题 4 选 1）" },
+    { tab: "flashcard", icon: "卡", cls: "purple", t: "单词", d: "单词卡认读 + 单词测验（每题 4 选 1）" },
     { tab: "grammar", icon: "法", cls: "green", t: "语法", d: "语法卡 + 语法选择测验" },
     { tab: "dictation", icon: "听", cls: "sun", t: "听写时间", d: "听发音写假名或罗马音" },
     { tab: "chat", icon: "话", cls: "sky", t: "对话学习", d: "和角色用日语聊天" },
@@ -574,7 +584,7 @@ function completeLesson(slug) {
 }
 
 // ── 单词卡 ──────────────────────────────────────────────────────────────
-// ── 单词卡 / 小测验（合并标签） ─────────────────────────────────────────────
+// ── 单词（单词卡 + 单词测验） ─────────────────────────────────────────────
 let vocabTool = "card";
 let vocabSub = "today";
 function applyVocabToolUI() {
@@ -715,7 +725,7 @@ function renderFlash() {
       <p>记住了 ${flash.know} / ${flash.items.length} 张（${acc}%）</p>
       <div class="result-actions">
         <button class="primary" id="flash-again">再来一组</button>
-        <button class="ghost" id="flash-to-quiz">去小测验检验一下</button>
+        <button class="ghost" id="flash-to-quiz">去单词测验检验一下</button>
       </div>
     </div>`;
     $("#flash-again").onclick = () => loadFlash(true);
@@ -772,6 +782,7 @@ function renderFlash() {
     flash.know++;
     if (flash.mode === "study" && v.card_id) {
       try { await postReview(v.card_id, 3); } catch {}
+      if (v.kind === "new") addXp(2);
     }
     flash.idx++; renderFlash();
   });
@@ -785,7 +796,8 @@ async function loadQuiz(force = false) {
   if (quizState.starting) return;
   applyVocabToolUI();
   const fresh = force || (quizState.mode === "random" && state.freeShuffle);
-  await startQuiz({ level: quizState.level, count: 8, daily: quizState.daily, mode: quizState.mode, fresh });
+  const count = quizState.mode === "today" ? dailyCounts.quiz : 8;
+  await startQuiz({ level: quizState.level, count, daily: quizState.daily, mode: quizState.mode, fresh });
 }
 
 async function startQuiz({ level, count, daily, mode = "today", fresh = false }) {
@@ -915,7 +927,7 @@ function renderQuizResult() {
       <button class="ghost" id="quiz-home">回小课堂</button>
     </div>
   </div>`;
-  $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.daily ? 3 : 8, daily: quizState.daily, mode: quizState.daily ? "random" : quizState.mode, fresh: true });
+  $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.mode === "today" ? dailyCounts.quiz : 8, daily: quizState.daily, mode: quizState.mode, fresh: true });
   $("#quiz-home").onclick = () => switchTab("home");
 }
 
@@ -944,7 +956,8 @@ async function loadDictation(restart = false) {
   dictState.loading = true;
   try {
     $("#dict-area").innerHTML = `<div class="empty">准备听写题目……</div>`;
-    const data = await api(`/api/dictation?level=${dictState.level}&count=8&mode=${encodeURIComponent(dictState.mode)}`);
+    const dcount = dictState.mode === "today" ? dailyCounts.dictation : 8;
+    const data = await api(`/api/dictation?level=${dictState.level}&count=${dcount}&mode=${encodeURIComponent(dictState.mode)}`);
     dictState.items = data.items; dictState.idx = 0; dictState.correct = 0; dictState.answered = false;
     if (dictState.items.length) dictState.cache[key] = { items: dictState.items, idx: 0, correct: 0 };
     renderDictation();
@@ -1898,6 +1911,7 @@ function renderGrammarCard() {
     gramCard.known++;
     if (gramState.sub === "today" && g.card_id) {
       try { await postReview(g.card_id, 3); } catch {}
+      if (g.kind === "new") addXp(2);
     }
     gramCard.idx++; renderGrammarCard();
   });
@@ -1920,7 +1934,8 @@ async function startGrammarQuiz(force = false) {
   const mode = gramState.sub === "today" ? "today" : "random";
   let data;
   try {
-    data = await api(`/api/grammar/quiz?level=${encodeURIComponent(gramState.level)}&count=8&mode=${mode}`);
+    const gqcount = gramState.sub === "today" ? dailyCounts.grammar_quiz : 8;
+    data = await api(`/api/grammar/quiz?level=${encodeURIComponent(gramState.level)}&count=${gqcount}&mode=${mode}`);
   } catch (e) {
     $("#grammar-area").innerHTML = `<div class="empty">出题失败：${esc(errMsg(e))}</div>`;
     gramQuiz.loading = false;
@@ -2099,6 +2114,27 @@ async function loadSettings() {
         toast(`每日新语法上限已设为 ${r.daily_new_grammar} 个/等级`);
       } catch (e) { toast(`保存失败：${errMsg(e)}`); }
     });
+    const bindDailyCount = (inputSel, btnSel, key, label, lo, hi) => {
+      $(btnSel).addEventListener("click", async () => {
+        const raw = Number($(inputSel).value);
+        if (!Number.isFinite(raw) || raw < lo || raw > hi) { toast(`请输入 ${lo}–${hi} 之间的数字`); return; }
+        try {
+          const r = await api("/api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ [key]: Math.round(raw) }),
+          });
+          $(inputSel).value = r[key];
+          dailyCounts.quiz = r.daily_quiz ?? dailyCounts.quiz;
+          dailyCounts.grammar_quiz = r.daily_grammar_quiz ?? dailyCounts.grammar_quiz;
+          dailyCounts.dictation = r.daily_dictation ?? dailyCounts.dictation;
+          toast(`${label}已设为 ${r[key]} 题/天`);
+        } catch (e) { toast(`保存失败：${errMsg(e)}`); }
+      });
+    };
+    bindDailyCount("#settings-daily-quiz", "#settings-daily-quiz-save", "daily_quiz", "每日单词测验题数", 1, 30);
+    bindDailyCount("#settings-daily-grammar-quiz", "#settings-daily-grammar-quiz-save", "daily_grammar_quiz", "每日语法测验题数", 1, 30);
+    bindDailyCount("#settings-daily-dictation", "#settings-daily-dictation-save", "daily_dictation", "每日听写题数", 1, 30);
   }
   let names = [];
   try { names = Object.keys(await api("/api/voices")); } catch {}
@@ -2112,6 +2148,12 @@ async function loadSettings() {
     const s = await api("/api/settings");
     $("#settings-daily-new").value = s.daily_new;
     $("#settings-daily-grammar").value = s.daily_new_grammar;
+    $("#settings-daily-quiz").value = s.daily_quiz;
+    $("#settings-daily-grammar-quiz").value = s.daily_grammar_quiz;
+    $("#settings-daily-dictation").value = s.daily_dictation;
+    dailyCounts.quiz = s.daily_quiz || 8;
+    dailyCounts.grammar_quiz = s.daily_grammar_quiz || 8;
+    dailyCounts.dictation = s.daily_dictation || 8;
   } catch {}
   await refreshCacheInfo();
 }
@@ -2143,6 +2185,7 @@ $("#speak-btn").addEventListener("click", async () => {
 (async function init() {
   renderChips();
   await syncProgress();
+  await refreshDailyCounts();
   await initVoices();
   const hash = location.hash.replace("#", "");
   if (hash === "kana") openLibraryTab("kana");

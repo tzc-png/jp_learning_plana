@@ -1089,7 +1089,10 @@ def _daily_defaults(con, level: str) -> dict[str, dict]:
     g_due = srs.due_count(con, level, "grammar")
     v_newq = new_queue("vocab", daily_v, 10)
     g_newq = new_queue("grammar", daily_g, 10)
-    # 今日练习（小测验/语法测验/听写）的队列上限分别是 20 / 20 / 30
+    dq = srs.get_daily_count(con, "quiz")
+    dgq = srs.get_daily_count(con, "grammar_quiz")
+    dd = srs.get_daily_count(con, "dictation")
+    # 今日练习（单词测验/语法测验/听写）的队列上限分别是 20 / 20 / 30
     v_quiz_new = new_queue("vocab", daily_v, 20)
     g_quiz_new = new_queue("grammar", daily_g, 20)
     v_targets = min(v_due, 20) + v_quiz_new
@@ -1111,15 +1114,15 @@ def _daily_defaults(con, level: str) -> dict[str, dict]:
         rd = r.get("reading") or ""
         if 3 <= len(rd) <= 8 and re.search(r"[ぁ-ん]", rd):
             readings.add(rd)
-    dict_total = min(8, len(readings))
+    dict_total = min(dd, len(readings))
 
     return {
         "vocab_card": {"total": min(v_due, 20) + v_newq, "done_if_zero": True},
         "vocab_review": {"total": min(v_due, 20), "done_if_zero": True},
-        "vocab_quiz": {"total": min(8, v_targets), "done_if_zero": True},
+        "vocab_quiz": {"total": min(dq, v_targets), "done_if_zero": True},
         "grammar_card": {"total": min(g_due, 20) + g_newq, "done_if_zero": True},
         "grammar_review": {"total": min(g_due, 20), "done_if_zero": True},
-        "grammar_quiz": {"total": min(8, g_targets), "done_if_zero": True},
+        "grammar_quiz": {"total": min(dgq, g_targets), "done_if_zero": True},
         "dictation": {"total": dict_total, "done_if_zero": True},
     }
 
@@ -1181,6 +1184,9 @@ def daily_progress(req: DailyTaskReq):
 class SettingsReq(BaseModel):
     daily_new: int | None = None
     daily_new_grammar: int | None = None
+    daily_quiz: int | None = None
+    daily_grammar_quiz: int | None = None
+    daily_dictation: int | None = None
 
 
 @app.get("/api/settings")
@@ -1190,6 +1196,9 @@ def get_settings():
         return {
             "daily_new": srs.get_daily_new(con),
             "daily_new_grammar": srs.get_daily_new(con, "grammar"),
+            "daily_quiz": srs.get_daily_count(con, "quiz"),
+            "daily_grammar_quiz": srs.get_daily_count(con, "grammar_quiz"),
+            "daily_dictation": srs.get_daily_count(con, "dictation"),
         }
     finally:
         con.close()
@@ -1203,9 +1212,18 @@ def set_settings(req: SettingsReq):
             srs.set_daily_new(con, req.daily_new)
         if req.daily_new_grammar is not None:
             srs.set_daily_new(con, req.daily_new_grammar, "grammar")
+        if req.daily_quiz is not None:
+            srs.set_daily_count(con, "quiz", req.daily_quiz)
+        if req.daily_grammar_quiz is not None:
+            srs.set_daily_count(con, "grammar_quiz", req.daily_grammar_quiz)
+        if req.daily_dictation is not None:
+            srs.set_daily_count(con, "dictation", req.daily_dictation)
         return {
             "daily_new": srs.get_daily_new(con),
             "daily_new_grammar": srs.get_daily_new(con, "grammar"),
+            "daily_quiz": srs.get_daily_count(con, "quiz"),
+            "daily_grammar_quiz": srs.get_daily_count(con, "grammar_quiz"),
+            "daily_dictation": srs.get_daily_count(con, "dictation"),
         }
     finally:
         con.close()

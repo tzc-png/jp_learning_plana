@@ -136,7 +136,7 @@ def reset(con) -> None:
 TASKS = [
     ("vocab_card", "单词卡 · 今日学习"),
     ("vocab_review", "单词卡 · 今日复习"),
-    ("vocab_quiz", "小测验 · 今日学习"),
+    ("vocab_quiz", "单词测验 · 今日学习"),
     ("grammar_card", "语法卡 · 今日学习"),
     ("grammar_review", "语法卡 · 今日复习"),
     ("grammar_quiz", "语法测验 · 今日学习"),

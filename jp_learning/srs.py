@@ -44,6 +44,40 @@ def set_daily_new(con, n: int, item_type: str = "vocab") -> int:
     return v
 
 
+# 每日各练习的题数（会话长度；只影响「今日学习」，不影响复习）
+DAILY_COUNT_QUIZ = 8
+DAILY_COUNT_GRAMMAR_QUIZ = 8
+DAILY_COUNT_DICTATION = 8
+DAILY_COUNT_MIN, DAILY_COUNT_MAX = 1, 30
+_DAILY_COUNT_KEYS = {
+    "quiz": ("daily_quiz", DAILY_COUNT_QUIZ),
+    "grammar_quiz": ("daily_grammar_quiz", DAILY_COUNT_GRAMMAR_QUIZ),
+    "dictation": ("daily_dictation", DAILY_COUNT_DICTATION),
+}
+
+
+def get_daily_count(con, kind: str) -> int:
+    key, default = _DAILY_COUNT_KEYS[kind]
+    row = con.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    try:
+        v = int(row["value"]) if row and row["value"] else default
+    except (TypeError, ValueError):
+        v = default
+    return max(DAILY_COUNT_MIN, min(v, DAILY_COUNT_MAX))
+
+
+def set_daily_count(con, kind: str, n: int) -> int:
+    key, _default = _DAILY_COUNT_KEYS[kind]
+    v = max(DAILY_COUNT_MIN, min(int(n), DAILY_COUNT_MAX))
+    con.execute(
+        "INSERT INTO meta(key, value) VALUES(?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, str(v)),
+    )
+    con.commit()
+    return v
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
