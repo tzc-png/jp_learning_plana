@@ -729,10 +729,12 @@ function renderFlash() {
       <div class="result-actions">
         <button class="primary" id="flash-again">再来一组</button>
         <button class="ghost" id="flash-to-quiz">去单词测验检验一下</button>
+        <button class="ghost" id="flash-review">回顾今日</button>
       </div>
     </div>`;
     $("#flash-again").onclick = () => loadFlash(true);
     $("#flash-to-quiz").onclick = () => openVocabQuiz();
+    $("#flash-review").onclick = () => openReview("vocab", flash.level);
     $("#flash-progress-text").textContent = "";
     return;
   }
@@ -1864,10 +1866,12 @@ function renderGrammarCard() {
       <div class="result-actions">
         <button class="primary" id="gram-card-again">再来一组</button>
         <button class="ghost" id="gram-card-quiz">去语法测验</button>
+        <button class="ghost" id="gram-card-review">回顾今日</button>
       </div>
     </div>`;
     $("#gram-card-again").onclick = () => startGrammarCards(true);
     $("#gram-card-quiz").onclick = () => { gramState.tool = "quiz"; loadGrammarTab(); };
+    $("#gram-card-review").onclick = () => openReview("grammar", gramState.level);
     return;
   }
   const g = gramCard.items[gramCard.idx];
@@ -2372,8 +2376,45 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (askSelecting) cancelAskSelection();
     else if (!$("#ask-overlay").classList.contains("hidden")) closeAsk();
+    else if (!$("#review-overlay").classList.contains("hidden")) closeReview();
   }
 });
+
+// ── 今日回顾 ──────────────────────────────────────────────────────────────
+async function openReview(type, level) {
+  const body = $("#review-body");
+  body.innerHTML = `<div class="empty">正在读取今日内容……</div>`;
+  $("#review-overlay").classList.remove("hidden");
+  const lv = level || state.defaultLevel;
+  try {
+    const data = await api(`/api/today/items?type=${encodeURIComponent(type)}&level=${encodeURIComponent(lv)}`);
+    const items = data.items || [];
+    if (!items.length) {
+      body.innerHTML = `<div class="review-empty">今天还没有学习这个模块的内容。</div>`;
+      return;
+    }
+    if (type === "grammar") {
+      body.innerHTML = items.map(g => `
+        <div class="review-item">
+          <div class="ri-main"><span class="jp">${esc(g.pattern || "")}</span></div>
+          <div class="ri-meaning">${esc(g.meaning_zh || g.meaning_en || "")}${g.romaji ? ` · ${esc(g.romaji)}` : ""}</div>
+        </div>`).join("");
+    } else {
+      body.innerHTML = items.map(v => `
+        <div class="review-item">
+          <div class="ri-main"><span class="jp">${esc(v.word || "")}</span><span class="ri-reading">${esc(v.reading || "")}</span></div>
+          <div class="ri-meaning">${esc(v.meanings_zh || "")}</div>
+        </div>`).join("");
+    }
+  } catch (e) {
+    body.innerHTML = `<div class="review-empty">读取失败：${esc(errMsg(e))}</div>`;
+  }
+}
+function closeReview() {
+  $("#review-overlay").classList.add("hidden");
+}
+$("#review-close").addEventListener("click", closeReview);
+$("#review-overlay").addEventListener("click", (e) => { if (e.target === $("#review-overlay")) closeReview(); });
 
 // ── 启动 ──────────────────────────────────────────────────────────────────
 (async function init() {

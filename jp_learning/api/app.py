@@ -917,6 +917,18 @@ def study_review(req: ReviewReq):
         con.close()
 
 
+@app.get("/api/today/items")
+def today_items(level: str = "N5", type: str = "vocab", limit: int = 300):
+    """回顾：今天学过的内容（今日新引入 + 今日复习过），只读。"""
+    item_type = "grammar" if type == "grammar" else "vocab"
+    con = _db()
+    try:
+        items = srs.today_studied(con, level=level, item_type=item_type, limit=limit)
+        return {"level": level, "type": item_type, "items": items}
+    finally:
+        con.close()
+
+
 @app.post("/api/study/reset")
 def study_reset():
     con = _db()

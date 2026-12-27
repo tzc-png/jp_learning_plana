@@ -624,3 +624,11 @@ button.primary.small { padding: 5px 12px; font-size: 13px; }
   font-size: 14px; box-shadow: var(--shadow);
 }
 body.ask-selecting [data-ask] { outline: 2px dashed var(--pink); outline-offset: 2px; cursor: pointer; }
+.review-body { max-height: 60vh; overflow-y: auto; margin-top: 4px; }
+.review-item { padding: 10px 2px; border-bottom: 1px dashed var(--line); }
+.review-item:last-child { border-bottom: none; }
+.review-item .ri-main { font-weight: 700; }
+.review-item .ri-main .jp { font-family: "Noto Serif JP", serif; }
+.review-item .ri-reading { color: var(--muted); font-size: 14px; margin-left: 6px; }
+.review-item .ri-meaning { color: var(--ink); font-size: 14px; margin-top: 2px; }
+.review-empty { color: var(--muted); padding: 20px 0; text-align: center; }

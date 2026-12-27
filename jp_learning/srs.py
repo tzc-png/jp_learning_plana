@@ -275,7 +275,7 @@ def assign_new_cards(con, level: str = "N5", n: int | None = None,
                 """SELECT g.id FROM grammar g
                    WHERE g.level=? AND g.meaning_zh IS NOT NULL AND length(g.meaning_zh) > 0
                      AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='grammar' AND c.item_id=g.id)
-                   ORDER BY g.id LIMIT ?""",
+                   ORDER BY RANDOM() LIMIT ?""",
                 (level, take),
             )
         else:
@@ -284,7 +284,7 @@ def assign_new_cards(con, level: str = "N5", n: int | None = None,
                 """SELECT v.id FROM vocab v
                    WHERE v.level=? AND v.meanings_zh IS NOT NULL AND length(v.meanings_zh) > 0
                      AND NOT EXISTS (SELECT 1 FROM card c WHERE c.item_type='vocab' AND c.item_id=v.id)
-                   ORDER BY v.id LIMIT ?""",
+                   ORDER BY RANDOM() LIMIT ?""",
                 (level, take),
             )
         now = _now().isoformat()
@@ -328,6 +328,23 @@ def _today_new_cards(con, level: str, limit: int, item_type: str = "vocab") -> l
         sel + join + f"WHERE c.item_type=? AND {lv_col}=? AND c.created_at >= ? AND c.created_at < ? "
         "ORDER BY c.id LIMIT ?",
         (item_type, level, start, end, limit),
+    )
+    for r in rows:
+        r["examples"] = _json_field(r, "examples") or []
+    return rows
+
+
+def today_studied(con, level: str, item_type: str = "vocab", limit: int = 300) -> list[dict]:
+    """今天学过的卡片（今日新引入 + 今日复习过），用于「回顾」只读展示。"""
+    sel, join = _select_join(item_type)
+    lv_col = "g.level" if item_type == "grammar" else "v.level"
+    start, end = _day_bounds_utc()
+    rows = _rows(
+        con,
+        sel + join + f"WHERE c.item_type=? AND {lv_col}=? "
+        "AND ((c.created_at >= ? AND c.created_at < ?) OR (c.last_review >= ? AND c.last_review < ?)) "
+        "ORDER BY c.id LIMIT ?",
+        (item_type, level, start, end, start, end, limit),
     )
     for r in rows:
         r["examples"] = _json_field(r, "examples") or []
