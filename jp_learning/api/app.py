@@ -901,6 +901,8 @@ def study_cards(mode: str = "review", level: str = "N5", limit: int = 20, type: 
             items = srs.assign_new_cards(con, level=level, n=limit, item_type=item_type)
         else:
             items = srs.due_cards(con, level=level, limit=limit, item_type=item_type)
+        for it in items:
+            it["kind"] = "new" if mode == "new" else "review"
         return {"mode": mode, "type": item_type, "level": level, "items": items}
     finally:
         con.close()

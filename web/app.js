@@ -259,10 +259,11 @@ $("#clear-mistakes").addEventListener("click", async () => {
 });
 
 // ── 每日日常（首页清单） ───────────────────────────────────────────────────
+let dailyPending = Promise.resolve();
 function markDaily(task, cur, total) {
   const body = { task };
   if (cur != null && total != null) { body.cur = cur; body.total = total; }
-  api("/api/daily/done", {
+  dailyPending = api("/api/daily/done", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
@@ -270,7 +271,7 @@ function markDaily(task, cur, total) {
   }).catch(() => {});
 }
 function markDailyProgress(task, cur, total) {
-  api("/api/daily/progress", {
+  dailyPending = api("/api/daily/progress", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ task, cur, total }),
@@ -293,11 +294,11 @@ function renderHomeDaily(tasks) {
 }
 function gotoDailyTask(task) {
   const lv = state.defaultLevel;
-  if (task === "vocab_card") {
+  if (task === "vocab_card" || task === "vocab_review") {
     flash.level = lv; flash.mode = "study"; flash.items = []; vocabTool = "card"; switchTab("flashcard");
   } else if (task === "vocab_quiz") {
     quizState.level = lv; quizState.mode = "today"; quizState.daily = false; quizState.items = []; vocabTool = "quiz"; switchTab("flashcard");
-  } else if (task === "grammar_card") {
+  } else if (task === "grammar_card" || task === "grammar_review") {
     gramState.level = lv; gramState.tool = "card"; gramState.sub = "today"; switchTab("grammar");
   } else if (task === "grammar_quiz") {
     gramState.level = lv; gramState.tool = "quiz"; gramState.sub = "today"; switchTab("grammar");
@@ -329,6 +330,7 @@ async function loadHome() {
     <div class="stat-card"><div class="num">${(s.grammar_learning || 0) + (s.grammar_review || 0) + (s.grammar_relearning || 0)}</div><div class="lbl">学习中语法</div></div>`;
 
 
+  await dailyPending;
   let dailyTasks = [];
   try { dailyTasks = (await api("/api/daily/today")).tasks || []; } catch {}
   renderHomeDaily(dailyTasks);
@@ -351,14 +353,6 @@ async function loadHome() {
     </button>`).join("");
   renderMistakes();
 }
-
-$("#btn-lesson-continue").addEventListener("click", async () => {
-  try {
-    const list = await api("/api/lessons");
-    const next = list.find(l => !(prog.lessons || {})[l.slug]) || list[0];
-    if (next) openLesson(next.slug);
-  } catch { switchTab("lessons"); }
-});
 
 // ── 小剧场 ────────────────────────────────────────────────────────────────
 async function loadLessons() {
@@ -655,8 +649,14 @@ $("#flash-restart").addEventListener("click", () => loadFlash(true));
 
 function renderFlash() {
   const area = $("#flash-area");
+  const rvTotal = flash.items.filter(x => x.kind === "review").length;
+  const rvDone = flash.items.slice(0, Math.min(flash.idx, flash.items.length)).filter(x => x.kind === "review").length;
+  if (flash.mode === "study") markDailyProgress("vocab_review", rvDone, rvTotal);
   if (flash.idx >= flash.items.length) {
-    if (flash.mode === "study") markDaily("vocab_card", flash.items.length, flash.items.length);
+    if (flash.mode === "study") {
+      markDaily("vocab_card", flash.items.length, flash.items.length);
+      markDaily("vocab_review", rvTotal, rvTotal);
+    }
     if (flash.items.length === 0) {
       area.innerHTML = `<div class="result-card">
         <img src="${MASCOT("delighted")}" alt="">
@@ -693,6 +693,7 @@ function renderFlash() {
     <div class="flashcard" id="flashcard">
       <div class="flash-inner">
         <div class="flash-face flash-front">
+          ${flash.mode === "study" && v.kind ? `<div class="card-kind ${v.kind}">${v.kind === "review" ? "复习卡" : "新卡"}</div>` : ""}
           <div class="w jp">${esc(v.word)}</div>
           <div class="r jp">${esc(v.reading || "")}</div>
           <div style="margin-top:10px">${audioBtn(v.word || "", "big")}</div>
@@ -1712,8 +1713,14 @@ async function startGrammarCards() {
 }
 function renderGrammarCard() {
   const area = $("#grammar-area");
+  const rvTotal = gramCard.items.filter(x => x.kind === "review").length;
+  const rvDone = gramCard.items.slice(0, Math.min(gramCard.idx, gramCard.items.length)).filter(x => x.kind === "review").length;
+  if (gramState.sub === "today") markDailyProgress("grammar_review", rvDone, rvTotal);
   if (gramCard.idx >= gramCard.items.length) {
-    if (gramState.sub === "today") markDaily("grammar_card", gramCard.items.length, gramCard.items.length);
+    if (gramState.sub === "today") {
+      markDaily("grammar_card", gramCard.items.length, gramCard.items.length);
+      markDaily("grammar_review", rvTotal, rvTotal);
+    }
     $("#grammar-progress-text").textContent = "";
     if (!gramCard.items.length) {
       area.innerHTML = `<div class="result-card">
@@ -1749,6 +1756,7 @@ function renderGrammarCard() {
     <div class="flashcard" id="gram-card-el">
       <div class="flash-inner">
         <div class="flash-face flash-front">
+          ${gramState.sub === "today" && g.kind ? `<div class="card-kind ${g.kind}">${g.kind === "review" ? "复习卡" : "新卡"}</div>` : ""}
           <div class="w jp">${esc(g.pattern)}</div>
           ${ex ? `<div class="gram-front-ex jp">${furigana(ex.furigana || ex.ja || "")}</div>
           <div style="margin-top:10px">${audioBtn(ex.ja || "", "big")}</div>` : ""}
