@@ -319,6 +319,15 @@ function answeredCount(answers) { return (answers || []).filter(Boolean).length;
 function sessionComplete(sv) {
   return !!(sv && Array.isArray(sv.items) && sv.items.length && Array.isArray(sv.answers) && answeredCount(sv.answers) >= sv.items.length);
 }
+// 从今日会话存档得到可用于只读回看的作答数组：
+// 新存档用真实的 answers（需全部作答）；旧版存档（没有 answers）若已完成，则合成只读占位
+function reviewAnswers(sv) {
+  if (sessionComplete(sv)) return sv.answers;
+  if (sv && Array.isArray(sv.items) && sv.items.length && !Array.isArray(sv.answers) && (sv.idx || 0) >= sv.items.length) {
+    return sv.items.map(() => ({ legacy: true }));
+  }
+  return null;
+}
 function renderDoneResult(areaSel, progressSel, type, level, again, reviewItems, prev) {
   $(progressSel).textContent = "";
   const area = $(areaSel);
@@ -723,11 +732,12 @@ async function loadFlash(restart = false) {
       const skipNew = !restart && isDailyDone("vocab_card");
       if (skipReview && skipNew) {
         const sv = sessLoad(`flash|${key}`);
+        const rvAns = reviewAnswers(sv);
         let prev = null;
-        if (sessionComplete(sv)) {
+        if (rvAns) {
           prev = () => {
             flash.items = sv.items; flash.know = sv.know || 0; flash.forgot = sv.forgot || 0; flash.flipped = false;
-            flash.answers = sv.answers;
+            flash.answers = rvAns;
             flash.idx = sv.items.length - 1;
             flash.cache[key] = { items: flash.items, idx: flash.idx, know: flash.know, forgot: flash.forgot, answers: flash.answers };
             renderFlash();
@@ -857,7 +867,7 @@ function renderFlash() {
       </div>
     </div>
     <div class="flash-actions">
-      ${a ? `<span class="hint">已记录：${a.rating === 3 ? "记住了" : "忘了"}（回看中，不重复记录）</span>`
+      ${a ? `<span class="hint">${a.legacy ? "回看中（旧记录未保存当时作答，不重复记录）" : `已记录：${a.rating === 3 ? "记住了" : "忘了"}（回看中，不重复记录）`}</span>`
           : `<button class="btn-forgot" id="flash-forgot">忘了</button>
              <button class="btn-know" id="flash-know">记住了</button>`}
     </div>
@@ -905,11 +915,12 @@ async function loadQuiz(force = false) {
     if (isDailyDone("vocab_quiz")) {
       const sv = sessLoad(`quiz|${quizCacheKey()}`);
       const rvItems = sv && sv.items ? sv.items.map(q => ({ word: q.word, reading: q.reading, meanings_zh: q.meaning_zh })) : null;
+      const rvAns = reviewAnswers(sv);
       let prev = null;
-      if (sessionComplete(sv)) {
+      if (rvAns) {
         prev = () => {
           quizState.items = sv.items; quizState.idx = sv.items.length - 1; quizState.correct = sv.correct || 0; quizState.answered = false;
-          quizState.answers = sv.answers;
+          quizState.answers = rvAns;
           quizState.mode = "today";
           quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.idx, correct: quizState.correct, answers: quizState.answers };
           renderQuizQuestion();
@@ -1035,13 +1046,14 @@ function renderQuizQuestion() {
 }
 
 function quizFeedback(q, ans) {
-  const ok = ans.chosen === q.answer;
+  const legacy = ans.legacy === true || ans.chosen == null;
+  const ok = !legacy && ans.chosen === q.answer;
   const explain = ok
     ? `答对啦！<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}`
     : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}`;
-  return `<div class="feedback ${ok ? "right" : "wrong"}">
-    <img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
-    <div class="fb-text">${ok ? "正确！" : "就差一点……"} ${explain}</div>
+  return `<div class="feedback ${legacy || ok ? "right" : "wrong"}">
+    <img src="${MASCOT(legacy || ok ? "delighted" : "puzzled")}" alt="">
+    <div class="fb-text">${legacy ? "" : (ok ? "正确！" : "就差一点……")} ${explain}</div>
   </div>`;
 }
 
@@ -1118,11 +1130,12 @@ async function loadDictation(restart = false) {
     await ensureDailyStatus(dictState.level);
     if (isDailyDone("dictation")) {
       const sv = sessLoad(`dict|${key}`);
+      const rvAns = reviewAnswers(sv);
       let prev = null;
-      if (sessionComplete(sv)) {
+      if (rvAns) {
         prev = () => {
           dictState.items = sv.items; dictState.correct = sv.correct || 0; dictState.answered = false;
-          dictState.answers = sv.answers;
+          dictState.answers = rvAns;
           dictState.idx = sv.items.length - 1;
           dictState.cache[key] = { items: dictState.items, idx: dictState.idx, correct: dictState.correct, answers: dictState.answers };
           renderDictation();
@@ -1169,9 +1182,10 @@ $("#dict-level").addEventListener("click", (e) => {
   loadDictation();
 });
 
-function dictFeedbackHTML(it, ok) {
-  return `<div class="feedback ${ok ? "right" : "wrong"}" style="justify-content:center"><img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt=""></div>
-      ${ok ? "正确！" : "答案是："} <span class="ans jp">${esc(it.word)}（${esc(it.reading)}）${it.romaji ? " · " + esc(it.romaji) : ""} · ${esc(it.meanings_zh || "")}</span>`;
+function dictFeedbackHTML(it, ok, legacy) {
+  const good = !!legacy || !!ok;
+  return `<div class="feedback ${good ? "right" : "wrong"}" style="justify-content:center"><img src="${MASCOT(good ? "delighted" : "puzzled")}" alt=""></div>
+      ${legacy ? "答案：" : (ok ? "正确！" : "答案是：")} <span class="ans jp">${esc(it.word)}（${esc(it.reading)}）${it.romaji ? " · " + esc(it.romaji) : ""} · ${esc(it.meanings_zh || "")}</span>`;
 }
 
 function renderDictation() {
@@ -1247,11 +1261,11 @@ function renderDictation() {
       <button class="ghost small" id="dict-replay">再听一次</button>
     </div>
     <div class="dict-input-row">
-      <input id="dict-input" type="text" autocomplete="off" placeholder="听到的假名（或罗马音、汉字写法）" value="${esc(ans ? ans.value : "")}" ${ans ? "disabled" : ""}>
+      <input id="dict-input" type="text" autocomplete="off" placeholder="听到的假名（或罗马音、汉字写法）" value="${esc(ans ? (ans.value || "") : "")}" ${ans ? "disabled" : ""}>
       <button class="primary" id="dict-submit" ${ans ? "disabled" : ""}>检查</button>
       <button class="ghost" id="dict-skip" ${ans ? "disabled" : ""}>不会</button>
     </div>
-    <div id="dict-feedback" class="dict-result ${ans ? (ans.ok ? "ok" : "bad") : ""}">${ans ? dictFeedbackHTML(it, ans.ok) : ""}</div>
+    <div id="dict-feedback" class="dict-result ${ans ? ((ans.ok || ans.legacy) ? "ok" : "bad") : ""}">${ans ? dictFeedbackHTML(it, ans.ok, ans.legacy === true) : ""}</div>
     <div class="quiz-next">
       ${dictState.idx > 0 ? `<button class="ghost small" id="dict-prev" style="margin-right:auto">← 上一题</button>` : ""}
       ${ans ? `<button class="primary" id="dict-next">${isLast ? "查看结果" : "下一题 →"}</button>` : ""}
@@ -2020,11 +2034,12 @@ async function startGrammarCards(force = false) {
     skipNew = isDailyDone("grammar_card");
     if (skipReview && skipNew) {
       const sv = sessLoad(`gramcard|${key}`);
+      const rvAns = reviewAnswers(sv);
       let prev = null;
-      if (sessionComplete(sv)) {
+      if (rvAns) {
         prev = () => {
           gramCard.items = sv.items; gramCard.known = sv.known || 0; gramCard.forgot = sv.forgot || 0;
-          gramCard.answers = sv.answers;
+          gramCard.answers = rvAns;
           gramCard.idx = sv.items.length - 1;
           gramCard.cache[key] = { items: gramCard.items, idx: gramCard.idx, known: gramCard.known, forgot: gramCard.forgot, answers: gramCard.answers };
           renderGrammarCard();
@@ -2160,7 +2175,7 @@ function renderGrammarCard() {
       </div>
     </div>
     <div class="flash-actions">
-      ${a ? `<span class="hint">已记录：${a.rating === 3 ? "记住了" : "忘了"}（回看中，不重复记录）</span>`
+      ${a ? `<span class="hint">${a.legacy ? "回看中（旧记录未保存当时作答，不重复记录）" : `已记录：${a.rating === 3 ? "记住了" : "忘了"}（回看中，不重复记录）`}</span>`
           : `<button class="btn-forgot" id="gram-forgot">忘了</button>
              <button class="btn-know" id="gram-know">记住了</button>`}
     </div>
@@ -2213,11 +2228,12 @@ async function startGrammarQuiz(force = false) {
     if (isDailyDone("grammar_quiz")) {
       const sv = sessLoad(`gramquiz|${key}`);
       const rvItems = sv && sv.items ? grammarQuizReviewItems(sv.items) : null;
+      const rvAns = reviewAnswers(sv);
       let prev = null;
-      if (sessionComplete(sv)) {
+      if (rvAns) {
         prev = () => {
           gramQuiz.items = sv.items; gramQuiz.correct = sv.correct || 0; gramQuiz.answered = false;
-          gramQuiz.answers = sv.answers;
+          gramQuiz.answers = rvAns;
           gramQuiz.idx = sv.items.length - 1;
           gramQuiz.cache[key] = { items: gramQuiz.items, idx: gramQuiz.idx, correct: gramQuiz.correct, answers: gramQuiz.answers };
           renderGrammarQuiz();
@@ -2326,9 +2342,10 @@ function renderGrammarQuiz() {
   }
 }
 function gramQuizFeedback(q, ans) {
-  const ok = ans.chosen === q.answer;
-  return `<div class="feedback ${ok ? "right" : "wrong"}">
-    <img src="${MASCOT(ok ? "delighted" : "puzzled")}" alt="">
+  const legacy = ans.legacy === true || ans.chosen == null;
+  const ok = !legacy && ans.chosen === q.answer;
+  return `<div class="feedback ${legacy || ok ? "right" : "wrong"}">
+    <img src="${MASCOT(legacy || ok ? "delighted" : "puzzled")}" alt="">
     <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`} ${q.explanation ? esc(q.explanation) : ""}</div>
   </div>`;
 }
