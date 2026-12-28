@@ -313,7 +313,7 @@ function sessLoad(name) {
   return null;
 }
 function sessClear(name) { try { localStorage.removeItem(`jp_sess_${name}`); } catch {} }
-function renderDoneResult(areaSel, progressSel, type, level, again) {
+function renderDoneResult(areaSel, progressSel, type, level, again, reviewItems) {
   $(progressSel).textContent = "";
   const area = $(areaSel);
   area.innerHTML = `<div class="result-card">
@@ -325,7 +325,7 @@ function renderDoneResult(areaSel, progressSel, type, level, again) {
       <button class="primary" id="done-again">再来一轮</button>
     </div>
   </div>`;
-  $("#done-review", area).onclick = () => openReview(type, level);
+  $("#done-review", area).onclick = () => openReview(type, level, reviewItems);
   $("#done-again", area).onclick = again;
 }
 function renderHomeDaily(tasks) {
@@ -864,7 +864,9 @@ async function loadQuiz(force = false) {
   if (quizState.mode === "today" && !force) {
     await ensureDailyStatus(quizState.level);
     if (isDailyDone("vocab_quiz")) {
-      renderDoneResult("#quiz-area", "#quiz-progress-text", "vocab", quizState.level, () => loadQuiz(true));
+      const sv = sessLoad(`quiz|${quizCacheKey()}`);
+      const rvItems = sv && sv.items ? sv.items.map(q => ({ word: q.word, reading: q.reading, meanings_zh: q.meaning_zh })) : null;
+      renderDoneResult("#quiz-area", "#quiz-progress-text", "vocab", quizState.level, () => loadQuiz(true), rvItems);
       return;
     }
   }
@@ -1015,7 +1017,7 @@ function renderQuizResult() {
     </div>
   </div>`;
   $("#quiz-again").onclick = () => startQuiz({ level: quizState.level, count: quizState.mode === "today" ? dailyCounts.quiz : 8, daily: quizState.daily, mode: quizState.mode, fresh: true });
-  $("#quiz-review").onclick = () => openReview("vocab", quizState.level);
+  $("#quiz-review").onclick = () => openReview("vocab", quizState.level, quizState.items.map(q => ({ word: q.word, reading: q.reading, meanings_zh: q.meaning_zh })));
   $("#quiz-home").onclick = () => switchTab("home");
 }
 
@@ -1045,7 +1047,8 @@ async function loadDictation(restart = false) {
   if (dictState.mode === "today" && !restart) {
     await ensureDailyStatus(dictState.level);
     if (isDailyDone("dictation")) {
-      renderDoneResult("#dict-area", "#dict-progress-text", "vocab", dictState.level, () => loadDictation(true));
+      const sv = sessLoad(`dict|${key}`);
+      renderDoneResult("#dict-area", "#dict-progress-text", "vocab", dictState.level, () => loadDictation(true), sv && sv.items);
       return;
     }
     const saved = sessLoad(`dict|${key}`);
@@ -1126,7 +1129,7 @@ function renderDictation() {
       </div>
     </div>`;
     $("#dict-again").onclick = () => loadDictation(true);
-    $("#dict-review").onclick = () => openReview("vocab", dictState.level);
+    $("#dict-review").onclick = () => openReview("vocab", dictState.level, dictState.items);
     $("#dict-home").onclick = () => switchTab("home");
     return;
   }
@@ -2534,14 +2537,17 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ── 今日回顾 ──────────────────────────────────────────────────────────────
-async function openReview(type, level) {
+async function openReview(type, level, sessionItems) {
   const body = $("#review-body");
   body.innerHTML = `<div class="empty">正在读取今日内容……</div>`;
   $("#review-overlay").classList.remove("hidden");
   const lv = level || state.defaultLevel;
   try {
-    const data = await api(`/api/today/items?type=${encodeURIComponent(type)}&level=${encodeURIComponent(lv)}`);
-    const items = data.items || [];
+    let items = Array.isArray(sessionItems) ? sessionItems : null;
+    if (!items) {
+      const data = await api(`/api/today/items?type=${encodeURIComponent(type)}&level=${encodeURIComponent(lv)}`);
+      items = data.items || [];
+    }
     if (!items.length) {
       body.innerHTML = `<div class="review-empty">今天还没有学习这个模块的内容。</div>`;
       return;
