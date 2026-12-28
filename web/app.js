@@ -315,7 +315,11 @@ function sessLoad(name) {
 function sessClear(name) { try { localStorage.removeItem(`jp_sess_${name}`); } catch {} }
 // 已作答条目数（answers 是按题号稀疏存放的数组；用于每日进度与结果）
 function answeredCount(answers) { return (answers || []).filter(Boolean).length; }
-function renderDoneResult(areaSel, progressSel, type, level, again, reviewItems) {
+// 今日会话存档是否“已全部作答”（只有这种存档才允许从“今日学习完成”页回看）
+function sessionComplete(sv) {
+  return !!(sv && Array.isArray(sv.items) && sv.items.length && Array.isArray(sv.answers) && answeredCount(sv.answers) >= sv.items.length);
+}
+function renderDoneResult(areaSel, progressSel, type, level, again, reviewItems, prev) {
   $(progressSel).textContent = "";
   const area = $(areaSel);
   area.innerHTML = `<div class="result-card">
@@ -323,10 +327,12 @@ function renderDoneResult(areaSel, progressSel, type, level, again, reviewItems)
     <h3>今日学习完成！</h3>
     <p>这一项今天已经完成。可以回顾今日内容，或再来一轮巩固。</p>
     <div class="result-actions">
+      ${prev ? `<button class="ghost" id="done-prev">上一题</button>` : ""}
       <button class="ghost" id="done-review">回顾今日</button>
       <button class="primary" id="done-again">再来一轮</button>
     </div>
   </div>`;
+  if (prev) $("#done-prev", area).onclick = prev;
   $("#done-review", area).onclick = () => openReview(type, level, reviewItems);
   $("#done-again", area).onclick = again;
 }
@@ -688,6 +694,7 @@ async function postReview(cardId, rating) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ card_id: cardId, rating }),
+    keepalive: true,
   });
 }
 
@@ -715,7 +722,18 @@ async function loadFlash(restart = false) {
       const skipReview = !restart && isDailyDone("vocab_review");
       const skipNew = !restart && isDailyDone("vocab_card");
       if (skipReview && skipNew) {
-        renderDoneResult("#flash-area", "#flash-progress-text", "vocab", flash.level, () => loadFlash(true));
+        const sv = sessLoad(`flash|${key}`);
+        let prev = null;
+        if (sessionComplete(sv)) {
+          prev = () => {
+            flash.items = sv.items; flash.know = sv.know || 0; flash.forgot = sv.forgot || 0; flash.flipped = false;
+            flash.answers = sv.answers;
+            flash.idx = sv.items.length - 1;
+            flash.cache[key] = { items: flash.items, idx: flash.idx, know: flash.know, forgot: flash.forgot, answers: flash.answers };
+            renderFlash();
+          };
+        }
+        renderDoneResult("#flash-area", "#flash-progress-text", "vocab", flash.level, () => loadFlash(true), null, prev);
         return;
       }
       if (!restart) {
@@ -887,7 +905,17 @@ async function loadQuiz(force = false) {
     if (isDailyDone("vocab_quiz")) {
       const sv = sessLoad(`quiz|${quizCacheKey()}`);
       const rvItems = sv && sv.items ? sv.items.map(q => ({ word: q.word, reading: q.reading, meanings_zh: q.meaning_zh })) : null;
-      renderDoneResult("#quiz-area", "#quiz-progress-text", "vocab", quizState.level, () => loadQuiz(true), rvItems);
+      let prev = null;
+      if (sessionComplete(sv)) {
+        prev = () => {
+          quizState.items = sv.items; quizState.idx = sv.items.length - 1; quizState.correct = sv.correct || 0; quizState.answered = false;
+          quizState.answers = sv.answers;
+          quizState.mode = "today";
+          quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.idx, correct: quizState.correct, answers: quizState.answers };
+          renderQuizQuestion();
+        };
+      }
+      renderDoneResult("#quiz-area", "#quiz-progress-text", "vocab", quizState.level, () => loadQuiz(true), rvItems, prev);
       return;
     }
   }
@@ -1090,7 +1118,17 @@ async function loadDictation(restart = false) {
     await ensureDailyStatus(dictState.level);
     if (isDailyDone("dictation")) {
       const sv = sessLoad(`dict|${key}`);
-      renderDoneResult("#dict-area", "#dict-progress-text", "vocab", dictState.level, () => loadDictation(true), sv && sv.items);
+      let prev = null;
+      if (sessionComplete(sv)) {
+        prev = () => {
+          dictState.items = sv.items; dictState.correct = sv.correct || 0; dictState.answered = false;
+          dictState.answers = sv.answers;
+          dictState.idx = sv.items.length - 1;
+          dictState.cache[key] = { items: dictState.items, idx: dictState.idx, correct: dictState.correct, answers: dictState.answers };
+          renderDictation();
+        };
+      }
+      renderDoneResult("#dict-area", "#dict-progress-text", "vocab", dictState.level, () => loadDictation(true), sv && sv.items, prev);
       return;
     }
     const saved = sessLoad(`dict|${key}`);
@@ -1981,7 +2019,18 @@ async function startGrammarCards(force = false) {
     skipReview = isDailyDone("grammar_review");
     skipNew = isDailyDone("grammar_card");
     if (skipReview && skipNew) {
-      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarCards(true));
+      const sv = sessLoad(`gramcard|${key}`);
+      let prev = null;
+      if (sessionComplete(sv)) {
+        prev = () => {
+          gramCard.items = sv.items; gramCard.known = sv.known || 0; gramCard.forgot = sv.forgot || 0;
+          gramCard.answers = sv.answers;
+          gramCard.idx = sv.items.length - 1;
+          gramCard.cache[key] = { items: gramCard.items, idx: gramCard.idx, known: gramCard.known, forgot: gramCard.forgot, answers: gramCard.answers };
+          renderGrammarCard();
+        };
+      }
+      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarCards(true), null, prev);
       return;
     }
     const saved = sessLoad(`gramcard|${key}`);
@@ -2164,7 +2213,17 @@ async function startGrammarQuiz(force = false) {
     if (isDailyDone("grammar_quiz")) {
       const sv = sessLoad(`gramquiz|${key}`);
       const rvItems = sv && sv.items ? grammarQuizReviewItems(sv.items) : null;
-      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarQuiz(true), rvItems);
+      let prev = null;
+      if (sessionComplete(sv)) {
+        prev = () => {
+          gramQuiz.items = sv.items; gramQuiz.correct = sv.correct || 0; gramQuiz.answered = false;
+          gramQuiz.answers = sv.answers;
+          gramQuiz.idx = sv.items.length - 1;
+          gramQuiz.cache[key] = { items: gramQuiz.items, idx: gramQuiz.idx, correct: gramQuiz.correct, answers: gramQuiz.answers };
+          renderGrammarQuiz();
+        };
+      }
+      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarQuiz(true), rvItems, prev);
       return;
     }
     const saved = sessLoad(`gramquiz|${key}`);
