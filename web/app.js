@@ -27,6 +27,11 @@ const state = {
   defaultLevel: localStorage.getItem("jp_default_level") || "N5",
   autoPlay: localStorage.getItem("jp_auto_play") !== "0",
   freeShuffle: localStorage.getItem("jp_free_shuffle") !== "0",
+  sessDebounce: (() => {
+    const raw = localStorage.getItem("jp_sess_debounce_ms");
+    const v = raw == null ? NaN : Number(raw);
+    return Number.isFinite(v) && v >= 0 ? v : 350;
+  })(),
   kanaScript: "hiragana",
   vocabLevel: localStorage.getItem("jp_default_level") || "N5", vocabPage: 0, vocabLimit: 40, vocabQ: "",
   grammarLevel: localStorage.getItem("jp_default_level") || "N5", grammarQ: "",
@@ -322,13 +327,17 @@ function sessPick(a, b) {
   if (aa !== ba) return aa ? a : b;
   return (b.ts || 0) > (a.ts || 0) ? b : a;
 }
+function sessDebounceMs() {
+  const v = state.sessDebounce;
+  return Number.isFinite(v) && v >= 0 ? v : 350;
+}
 function sessSave(name, data) {
   const w = { d: todayStr(), v: data, ts: Date.now() };
   sessMem[name] = w;
   sessLocalSet(name, w);
   sessPutPending[name] = w;
   clearTimeout(sessPutTimers[name]);
-  sessPutTimers[name] = setTimeout(() => sessFlush(name), 350);
+  sessPutTimers[name] = setTimeout(() => sessFlush(name), sessDebounceMs());
 }
 function sessFlush(name, urgent = false) {
   const w = sessPutPending[name];
@@ -397,7 +406,7 @@ async function sessLoadServer() {
 function scheduleSessPut(name, w) {
   sessPutPending[name] = w;
   clearTimeout(sessPutTimers[name]);
-  sessPutTimers[name] = setTimeout(() => sessFlush(name), 100);
+  sessPutTimers[name] = setTimeout(() => sessFlush(name), Math.min(100, sessDebounceMs()));
 }
 function sessFlushPending(urgent) {
   Object.keys(sessPutPending).forEach(n => sessFlush(n, urgent));
@@ -2724,6 +2733,12 @@ async function loadSettings() {
       localStorage.setItem("jp_free_shuffle", state.freeShuffle ? "1" : "0");
       toast(state.freeShuffle ? "自由练习将每次重新随机" : "自由练习将保留当前批次");
     });
+    $("#settings-sess-debounce").addEventListener("change", () => {
+      const v = Number($("#settings-sess-debounce").value);
+      state.sessDebounce = Number.isFinite(v) && v >= 0 ? v : 350;
+      localStorage.setItem("jp_sess_debounce_ms", String(state.sessDebounce));
+      toast(state.sessDebounce === 0 ? "会话将立即备份到服务端" : `会话备份延迟已设为 ${state.sessDebounce} 毫秒`);
+    });
     $("#settings-daily-new-save").addEventListener("click", async () => {
       const raw = Number($("#settings-daily-new").value);
       if (!Number.isFinite(raw) || raw < 1 || raw > 50) { toast("请输入 1–50 之间的数字"); return; }
@@ -2795,6 +2810,15 @@ async function loadSettings() {
   $$("#settings-level button").forEach(b => b.classList.toggle("active", b.dataset.level === state.defaultLevel));
   $("#settings-autoplay").checked = state.autoPlay;
   $("#settings-free-shuffle").checked = state.freeShuffle;
+  const debSel = $("#settings-sess-debounce");
+  const curDeb = sessDebounceMs();
+  if (!Array.from(debSel.options).some(o => Number(o.value) === curDeb)) {
+    const o = document.createElement("option");
+    o.value = String(curDeb);
+    o.textContent = `${curDeb} 毫秒`;
+    debSel.appendChild(o);
+  }
+  debSel.value = String(curDeb);
   try {
     const s = await api("/api/settings");
     $("#settings-daily-new").value = s.daily_new;

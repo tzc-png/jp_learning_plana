@@ -388,6 +388,19 @@
 
         <div class="setting-row">
           <div class="setting-label">
+            <strong>会话备份延迟</strong>
+            <span class="hint">答题后当天会话会立刻存到本机；这里的延迟只决定隔多久把整份会话合并备份到服务端（清站点数据 / 无痕 / 换浏览器后靠它恢复）。延迟期间连续操作只上传最后一次。关闭、刷新或切到后台时会立即补发，不受此项影响。</span>
+          </div>
+          <select id="settings-sess-debounce">
+            <option value="0">立即上传（0 毫秒，最实时）</option>
+            <option value="150">150 毫秒（较快）</option>
+            <option value="350" selected>350 毫秒（默认）</option>
+            <option value="1000">1000 毫秒（更省请求）</option>
+          </select>
+        </div>
+
+        <div class="setting-row">
+          <div class="setting-label">
             <strong>每日新词上限</strong>
             <span class="hint">每个等级每天最多引入多少个新词（1–50，默认 10）</span>
           </div>
