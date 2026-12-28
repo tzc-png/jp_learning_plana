@@ -1143,7 +1143,7 @@ function renderDictation() {
       <button class="ghost small" id="dict-replay">再听一次</button>
     </div>
     <div class="dict-input-row">
-      <input id="dict-input" type="text" autocomplete="off" placeholder="听到的假名（或罗马音）">
+      <input id="dict-input" type="text" autocomplete="off" placeholder="听到的假名（或罗马音、汉字写法）">
       <button class="primary" id="dict-submit">检查</button>
       <button class="ghost" id="dict-skip">不会</button>
     </div>
@@ -1160,7 +1160,8 @@ function renderDictation() {
     const val = normDictation(input.value);
     const reading = normDictation(it.reading);
     const romaji = normDictation(it.romaji || "");
-    const ok = !skip && val && (val === reading || (romaji && val === romaji));
+    const wordForm = normDictation(it.word);
+    const ok = !skip && val && (val === reading || val === wordForm || (romaji && val === romaji));
     if (ok) dictState.correct++;
     if (dictState.mode === "today") {
       if (it.card_id) { try { await postReview(it.card_id, ok ? 3 : 1); } catch {} }
