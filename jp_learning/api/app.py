@@ -633,11 +633,18 @@ def _vocab_pool(con, level: str) -> list[dict]:
     )
 
 
+def _meaning_parts(s: str) -> frozenset[str]:
+    return frozenset(p.strip() for p in re.split(r"[；;，,、/]", s or "") if p.strip())
+
+
 def _similar_meaning(a: str, b: str) -> bool:
+    """释义相近：整串互为子串，或任一释义片段相同（词序/标点不同也算，如「那边；那里」和「那里；那边」）。"""
     a, b = (a or "").strip("；; "), (b or "").strip("；; ")
     if not a or not b:
         return False
-    return a == b or a in b or b in a
+    if a == b or a in b or b in a:
+        return True
+    return bool(_meaning_parts(a) & _meaning_parts(b))
 
 
 def _has_kanji(s: str) -> bool:
