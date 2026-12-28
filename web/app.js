@@ -727,6 +727,7 @@ function renderFlash() {
   if (flash.mode === "study") {
     markDailyProgress("vocab_review", rvDone, rvTotal);
     markDailyProgress("vocab_card", newDone, newTotal);
+    if (rvTotal > 0 && rvDone >= rvTotal) markDaily("vocab_review", rvTotal, rvTotal);
   }
   if (flash.idx >= flash.items.length) {
     if (flash.mode === "study") {
@@ -1894,6 +1895,7 @@ function renderGrammarCard() {
   if (gramState.sub === "today") {
     markDailyProgress("grammar_review", rvDone, rvTotal);
     markDailyProgress("grammar_card", newDone, newTotal);
+    if (rvTotal > 0 && rvDone >= rvTotal) markDaily("grammar_review", rvTotal, rvTotal);
   }
   if (gramCard.idx >= gramCard.items.length) {
     if (gramState.sub === "today") {
@@ -2317,6 +2319,8 @@ function captureAskContext() {
         push(`当前单词：${v.word}（${v.reading || ""}）＝ ${v.meanings_zh || ""}`);
         if (v.pos_zh) push(`词性：${v.pos_zh}`);
         if (v.pitch) push(`音调：${v.pitch}`);
+        const exs = (v.examples || []).slice(0, 3).map((e, i) => `  ${i + 1}. ${e.ja || ""}${e.zh ? `（${e.zh}）` : ""}`);
+        if (exs.length) push(`例句：\n${exs.join("\n")}`);
       }
     } else {
       push(`模块：单词（单词测验）`);
@@ -2339,6 +2343,8 @@ function captureAskContext() {
         if (g.meaning_zh) push(`含义：${g.meaning_zh}`);
         if (g.formation) push(`接续：${g.formation}`);
         if (g.explanation_zh) push(`讲解：${g.explanation_zh}`);
+        const exs = (g.examples || []).slice(0, 3).map((e, i) => `  ${i + 1}. ${e.ja || ""}${e.zh ? `（${e.zh}）` : ""}`);
+        if (exs.length) push(`例句：\n${exs.join("\n")}`);
       }
     } else {
       push(`模块：语法（语法测验）`);
