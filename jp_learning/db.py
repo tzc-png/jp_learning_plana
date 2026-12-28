@@ -1,6 +1,7 @@
 """SQLite 数据库连接与 schema。"""
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -253,7 +254,8 @@ CREATE TABLE IF NOT EXISTS meta (
 
 def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
     if db_path is None:
-        db_path = load_config().path(load_config().paths.db)
+        # JP_DB_PATH 可临时指向一份数据库副本（测试/演练用，避免动到真数据）
+        db_path = os.environ.get("JP_DB_PATH") or load_config().path(load_config().paths.db)
     Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
