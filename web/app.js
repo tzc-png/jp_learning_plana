@@ -379,11 +379,32 @@ async function sessLoadServer() {
       const best = local ? sessPick(local, w) : w;
       sessMem[name] = best;
       if (best !== local) sessLocalSet(name, best);
+      else if ((local.ts || 0) > (w.ts || 0)) scheduleSessPut(name, local);  // 本地较新（上次没传成功）→ 补传
     });
+    // 本地有、服务端没有的今日存档也补传一次
+    try {
+      Object.keys(localStorage).filter(k => k.startsWith("jp_sess_")).forEach(k => {
+        const name = k.slice("jp_sess_".length);
+        if (name in sv) return;
+        const local = sessLocalGet(name);
+        if (!local) return;
+        sessMem[name] = local;
+        if (!sessPutPending[name]) scheduleSessPut(name, local);
+      });
+    } catch {}
   } catch {}
 }
-window.addEventListener("pagehide", () => {
-  Object.keys(sessPutPending).forEach(n => sessFlush(n, true));
+function scheduleSessPut(name, w) {
+  sessPutPending[name] = w;
+  clearTimeout(sessPutTimers[name]);
+  sessPutTimers[name] = setTimeout(() => sessFlush(name), 100);
+}
+function sessFlushPending(urgent) {
+  Object.keys(sessPutPending).forEach(n => sessFlush(n, urgent));
+}
+window.addEventListener("pagehide", () => sessFlushPending(true));
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") sessFlushPending(true);
 });
 // 已作答条目数（answers 是按题号稀疏存放的数组；用于每日进度与结果）
 function answeredCount(answers) { return (answers || []).filter(Boolean).length; }
