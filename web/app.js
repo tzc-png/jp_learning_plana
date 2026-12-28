@@ -302,17 +302,81 @@ async function ensureDailyStatus(level) {
 }
 function isDailyDone(task) { return !!dailyDone[task]; }
 // 今日学习会话落盘：刷新/重进后接着上次的题号做（按天失效）
-function sessSave(name, data) {
-  try { localStorage.setItem(`jp_sess_${name}`, JSON.stringify({ d: todayStr(), v: data })); } catch {}
-}
-function sessLoad(name) {
+// localStorage 作本地缓存，同时同步一份到服务端（清站点数据 / 无痕 / 换浏览器后也能恢复当天会话）
+const sessMem = {};            // 服务端/最近一次保存的存档：name -> { d, v, ts }
+const sessPutPending = {};     // 还没同步到服务端的存档
+const sessPutTimers = {};
+function sessValid(w) { return !!(w && w.d === todayStr()); }
+function sessLocalGet(name) {
   try {
     const o = JSON.parse(localStorage.getItem(`jp_sess_${name}`) || "null");
-    if (o && o.d === todayStr()) return o.v;
-  } catch {}
-  return null;
+    return sessValid(o) ? o : null;
+  } catch { return null; }
 }
-function sessClear(name) { try { localStorage.removeItem(`jp_sess_${name}`); } catch {} }
+function sessLocalSet(name, w) {
+  try { localStorage.setItem(`jp_sess_${name}`, JSON.stringify(w)); } catch {}
+}
+function sessPick(a, b) {
+  // 两个有效存档里选一个：优先带逐题作答（answers）的，其次取修改时间更新的
+  const aa = Array.isArray(a.v && a.v.answers), ba = Array.isArray(b.v && b.v.answers);
+  if (aa !== ba) return aa ? a : b;
+  return (b.ts || 0) > (a.ts || 0) ? b : a;
+}
+function sessSave(name, data) {
+  const w = { d: todayStr(), v: data, ts: Date.now() };
+  sessMem[name] = w;
+  sessLocalSet(name, w);
+  sessPutPending[name] = w;
+  clearTimeout(sessPutTimers[name]);
+  sessPutTimers[name] = setTimeout(() => sessFlush(name), 350);
+}
+function sessFlush(name, urgent = false) {
+  const w = sessPutPending[name];
+  if (!w) return;
+  delete sessPutPending[name];
+  clearTimeout(sessPutTimers[name]);
+  try {
+    const body = JSON.stringify({ name, session: w });
+    const opts = { method: "PUT", headers: { "Content-Type": "application/json" }, body };
+    if (urgent && body.length < 60000) opts.keepalive = true;
+    api("/api/session", opts).catch(() => {});
+  } catch {}
+}
+function sessLoad(name) {
+  const local = sessLocalGet(name);
+  const srv = sessValid(sessMem[name]) ? sessMem[name] : null;
+  let w = null;
+  if (local && srv) w = sessPick(local, srv);
+  else w = local || srv;
+  if (!w) return null;
+  if (w !== local) sessLocalSet(name, w);          // 本地缺失/落后时用服务端存档回填
+  if (!srv || (w.ts || 0) > (srv.ts || 0)) sessMem[name] = w;
+  return w.v;
+}
+function sessClear(name) {
+  delete sessMem[name];
+  delete sessPutPending[name];
+  clearTimeout(sessPutTimers[name]);
+  try { localStorage.removeItem(`jp_sess_${name}`); } catch {}
+  try { api(`/api/session?name=${encodeURIComponent(name)}`, { method: "DELETE" }).catch(() => {}); } catch {}
+}
+async function sessLoadServer() {
+  try {
+    const r = await api("/api/sessions");
+    const sv = (r && r.sessions) || {};
+    Object.keys(sv).forEach(name => {
+      const w = sv[name];
+      if (!sessValid(w)) return;
+      const local = sessLocalGet(name);
+      const best = local ? sessPick(local, w) : w;
+      sessMem[name] = best;
+      if (best !== local) sessLocalSet(name, best);
+    });
+  } catch {}
+}
+window.addEventListener("pagehide", () => {
+  Object.keys(sessPutPending).forEach(n => sessFlush(n, true));
+});
 // 已作答条目数（answers 是按题号稀疏存放的数组；用于每日进度与结果）
 function answeredCount(answers) { return (answers || []).filter(Boolean).length; }
 // 今日会话存档是否“已全部作答”（只有这种存档才允许从“今日学习完成”页回看）
@@ -2601,6 +2665,8 @@ async function loadSettings() {
         await api("/api/study/reset", { method: "POST" });
         localStorage.removeItem(PKEY);
         Object.keys(localStorage).filter(k => k.startsWith("jp_sess_")).forEach(k => localStorage.removeItem(k));
+        Object.keys(sessMem).forEach(k => delete sessMem[k]);
+        Object.keys(sessPutPending).forEach(k => { delete sessPutPending[k]; clearTimeout(sessPutTimers[k]); });
         prog = loadProg();
         flash.cache = {}; quizState.cache = {}; dictState.cache = {}; gramCard.cache = {}; gramQuiz.cache = {};
         flash.items = []; quizState.items = []; dictState.items = []; gramCard.items = []; gramQuiz.items = [];
@@ -2950,6 +3016,7 @@ $("#review-overlay").addEventListener("click", (e) => { if (e.target === $("#rev
 // ── 启动 ──────────────────────────────────────────────────────────────────
 (async function init() {
   renderChips();
+  await sessLoadServer();
   await syncProgress();
   await refreshDailyCounts();
   await initVoices();

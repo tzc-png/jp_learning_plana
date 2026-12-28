@@ -249,6 +249,13 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+CREATE TABLE IF NOT EXISTS study_session (
+    name TEXT PRIMARY KEY,
+    day TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -282,7 +289,10 @@ def connect(db_path: str | Path | None = None) -> sqlite3.Connection:
         has_textbook = con.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='textbook_lesson'"
         ).fetchone()
-        if not has_stage or not has_exam or not has_progress or not has_entry or not has_task or not has_textbook:
+        has_session = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='study_session'"
+        ).fetchone()
+        if not has_stage or not has_exam or not has_progress or not has_entry or not has_task or not has_textbook or not has_session:
             con.executescript(SCHEMA)
             con.commit()
         tcols = {r[1] for r in con.execute("PRAGMA table_info(daily_task)")}

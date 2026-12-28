@@ -7,7 +7,7 @@ import re
 import sqlite3
 from pathlib import Path
 
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
@@ -1196,6 +1196,64 @@ def daily_progress(req: DailyTaskReq):
     con = _db()
     try:
         return user_progress.mark_task_progress(con, req.task, req.cur, req.total)
+    finally:
+        con.close()
+
+
+# ── 今日学习会话存档（服务端副本：清站点数据 / 换浏览器后也能恢复当天会话） ──
+
+class SessionPutReq(BaseModel):
+    name: str
+    session: dict
+
+
+@app.get("/api/sessions")
+def sessions_list():
+    con = _db()
+    try:
+        today = date.today().isoformat()
+        rows = con.execute("SELECT name, payload FROM study_session WHERE day=?", (today,)).fetchall()
+        # 顺手清掉 7 天前的旧会话
+        old = date.fromordinal(date.today().toordinal() - 7).isoformat()
+        con.execute("DELETE FROM study_session WHERE day < ?", (old,))
+        con.commit()
+        out = {}
+        for r in rows:
+            try:
+                out[r["name"]] = json.loads(r["payload"])
+            except Exception:
+                pass
+        return {"sessions": out}
+    finally:
+        con.close()
+
+
+@app.put("/api/session")
+def session_put(req: SessionPutReq):
+    day = str(req.session.get("d") or "")
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+        raise HTTPException(400, "缺少日期")
+    name = req.name[:120]
+    con = _db()
+    try:
+        con.execute(
+            "INSERT INTO study_session(name, day, payload, updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(name) DO UPDATE SET day=excluded.day, payload=excluded.payload, updated_at=excluded.updated_at",
+            (name, day, json.dumps(req.session, ensure_ascii=False), datetime.now(timezone.utc).isoformat()),
+        )
+        con.commit()
+        return {"ok": True}
+    finally:
+        con.close()
+
+
+@app.delete("/api/session")
+def session_delete(name: str):
+    con = _db()
+    try:
+        con.execute("DELETE FROM study_session WHERE name=?", (name,))
+        con.commit()
+        return {"ok": True}
     finally:
         con.close()
 

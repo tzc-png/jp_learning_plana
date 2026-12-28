@@ -465,4 +465,5 @@ def reset(con) -> None:
     con.execute("DELETE FROM review_log")
     con.execute("DELETE FROM daily_log")
     con.execute("DELETE FROM stage")
+    con.execute("DELETE FROM study_session")
     con.commit()
