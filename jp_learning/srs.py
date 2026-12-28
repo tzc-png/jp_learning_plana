@@ -302,17 +302,17 @@ def assign_new_cards(con, level: str = "N5", n: int | None = None,
 
 
 def today_queue(con, level: str = "N5", limit: int = 20) -> list[dict]:
-    """今日练习队列（单词）：到期复习卡 + 今日新卡（测验/听写共用）。
+    """今日练习队列（单词）：到期复习卡 + 今日已学新卡（测验/听写共用）。
 
-    今日新卡按 created_at 是否在今天来判断，而不是「还没复习」，这样先做单词卡
-    （把新卡复习掉）之后，测验/听写仍能取到同一批今日新词，内容对应、不为空。
+    今日新卡只取已经在单词卡里学过（last_review 非空）的，避免测验/听写出现
+    没学过的词；今日新词还没学之前，队列里只有到期复习卡。
     """
     assign_new_cards(con, level=level, n=get_daily_new(con, "vocab"), item_type="vocab")
     return due_cards(con, level=level, limit=limit) + _today_new_cards(con, level, limit, "vocab")
 
 
 def today_grammar_queue(con, level: str = "N5", limit: int = 20) -> list[dict]:
-    """今日练习队列（语法）：到期复习语法卡 + 今日新语法卡。"""
+    """今日练习队列（语法）：到期复习语法卡 + 今日已学新语法卡。"""
     assign_new_cards(con, level=level, n=get_daily_new(con, "grammar"), item_type="grammar")
     return (
         due_cards(con, level=level, limit=limit, item_type="grammar")
@@ -321,14 +321,14 @@ def today_grammar_queue(con, level: str = "N5", limit: int = 20) -> list[dict]:
 
 
 def _today_new_cards(con, level: str, limit: int, item_type: str = "vocab") -> list[dict]:
-    """今天新引入的卡片（无论是否已复习）。"""
+    """今天新引入且已经学过的卡片（即今日新卡里 last_review 非空的）。"""
     sel, join = _select_join(item_type)
     lv_col = "g.level" if item_type == "grammar" else "v.level"
     start, end = _day_bounds_utc()
     rows = _rows(
         con,
         sel + join + f"WHERE c.item_type=? AND {lv_col}=? AND c.created_at >= ? AND c.created_at < ? "
-        "ORDER BY c.id LIMIT ?",
+        "AND c.last_review IS NOT NULL ORDER BY c.id LIMIT ?",
         (item_type, level, start, end, limit),
     )
     for r in rows:
@@ -337,16 +337,16 @@ def _today_new_cards(con, level: str, limit: int, item_type: str = "vocab") -> l
 
 
 def today_studied(con, level: str, item_type: str = "vocab", limit: int = 300) -> list[dict]:
-    """今天学过的卡片（今日新引入 + 今日复习过），用于「回顾」只读展示。"""
+    """今天学过的卡片（今天复习过/学过），用于「回顾」只读展示。"""
     sel, join = _select_join(item_type)
     lv_col = "g.level" if item_type == "grammar" else "v.level"
     start, end = _day_bounds_utc()
     rows = _rows(
         con,
         sel + join + f"WHERE c.item_type=? AND {lv_col}=? "
-        "AND ((c.created_at >= ? AND c.created_at < ?) OR (c.last_review >= ? AND c.last_review < ?)) "
+        "AND c.last_review IS NOT NULL AND c.last_review >= ? AND c.last_review < ? "
         "ORDER BY c.id LIMIT ?",
-        (item_type, level, start, end, start, end, limit),
+        (item_type, level, start, end, limit),
     )
     for r in rows:
         r["examples"] = _json_field(r, "examples") or []

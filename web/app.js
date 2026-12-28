@@ -342,8 +342,8 @@ function renderHomeDaily(tasks) {
     }).join("")}</div>`;
   $$("#home-daily .daily-item").forEach(b => b.addEventListener("click", () => gotoDailyTask(b.dataset.dailyTask)));
 }
-function gotoDailyTask(task) {
-  const lv = state.defaultLevel;
+function gotoDailyTask(task, level) {
+  const lv = level || state.defaultLevel;
   if (task === "vocab_card" || task === "vocab_review") {
     flash.level = lv; vocabSub = "today"; flash.mode = "study"; flash.items = []; vocabTool = "card"; switchTab("flashcard");
   } else if (task === "vocab_quiz") {
@@ -906,13 +906,14 @@ async function startQuiz({ level, count, daily, mode = "today", fresh = false })
     quizState.items = data.items || [];
     if (!quizState.items.length && mode === "today") {
       quizState.starting = false;
-      markDaily("vocab_quiz", 0, 0);
       $("#quiz-progress-text").textContent = "";
       $("#quiz-area").innerHTML = `<div class="result-card">
         <img src="${MASCOT("cheerful")}" alt="">
-        <h3>今日学习完成！</h3>
-        <p>今天的新词和到期复习都清完了。可以切到「自由练习」随便巩固一下。</p>
+        <h3>还没有学过的今日单词</h3>
+        <p>先去「单词卡」把今天的单词学过一遍，再来做单词测验吧。</p>
+        <div class="result-actions"><button class="primary" id="quiz-go-study">去单词卡</button></div>
       </div>`;
+      $("#quiz-go-study").onclick = () => gotoDailyTask("vocab_card", quizState.level);
       return;
     }
     if (!quizState.items.length) throw new Error("题库生成失败");
@@ -958,6 +959,7 @@ function renderQuizQuestion() {
       if (ok) addXp(5);
       quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.idx + 1, correct: quizState.correct };
       sessSave(`quiz|${quizCacheKey()}`, quizState.cache[quizCacheKey()]);
+      markDailyProgress("vocab_quiz", quizState.idx + 1, quizState.items.length);
     }
     $$("#quiz-area .choice").forEach((b, i) => {
       b.disabled = true;
@@ -1093,13 +1095,22 @@ function renderDictation() {
   if (dictState.items.length) dictState.cache[dictCacheKey()] = { items: dictState.items, idx: dictState.idx, correct: dictState.correct };
   if (dictState.mode === "today" && dictState.items.length) sessSave(`dict|${dictCacheKey()}`, dictState.cache[dictCacheKey()]);
   if (!dictState.items.length) {
-    if (dictState.mode === "today") markDaily("dictation");
     $("#dict-progress-text").textContent = "";
-    area.innerHTML = `<div class="result-card">
-      <img src="${MASCOT("cheerful")}" alt="">
-      <h3>${dictState.mode === "today" ? "今日学习完成！" : "这里还没有题目"}</h3>
-      <p>${dictState.mode === "today" ? "今天的新词和到期复习都清完了，或者先去「单词卡」学几个新词再来听写。" : "换一个等级试试。"}</p>
-    </div>`;
+    if (dictState.mode === "today") {
+      area.innerHTML = `<div class="result-card">
+        <img src="${MASCOT("cheerful")}" alt="">
+        <h3>还没有可听写的词</h3>
+        <p>先去「单词卡」把今天的单词学过一遍，再来听写吧。</p>
+        <div class="result-actions"><button class="primary" id="dict-go-study">去单词卡</button></div>
+      </div>`;
+      $("#dict-go-study").onclick = () => gotoDailyTask("vocab_card", dictState.level);
+    } else {
+      area.innerHTML = `<div class="result-card">
+        <img src="${MASCOT("cheerful")}" alt="">
+        <h3>这里还没有题目</h3>
+        <p>换一个等级试试。</p>
+      </div>`;
+    }
     return;
   }
   if (dictState.idx >= dictState.items.length) {
@@ -1172,6 +1183,7 @@ function renderDictation() {
       if (ok) addXp(6);
       dictState.cache[dictCacheKey()] = { items: dictState.items, idx: dictState.idx + 1, correct: dictState.correct };
       sessSave(`dict|${dictCacheKey()}`, dictState.cache[dictCacheKey()]);
+      markDailyProgress("dictation", dictState.idx + 1, dictState.items.length);
     }
     input.disabled = true;
     $("#dict-submit").disabled = true; $("#dict-skip").disabled = true;
@@ -2076,7 +2088,9 @@ async function startGrammarQuiz(force = false) {
   if (gramState.sub === "today" && !force) {
     await ensureDailyStatus(gramState.level);
     if (isDailyDone("grammar_quiz")) {
-      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarQuiz(true));
+      const sv = sessLoad(`gramquiz|${key}`);
+      const rvItems = sv && sv.items ? grammarQuizReviewItems(sv.items) : null;
+      renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarQuiz(true), rvItems);
       return;
     }
     const saved = sessLoad(`gramquiz|${key}`);
@@ -2104,12 +2118,18 @@ async function startGrammarQuiz(force = false) {
   gramQuiz.items = data.items || [];
   if (gramQuiz.items.length) gramQuiz.cache[key] = { items: gramQuiz.items, idx: 0, correct: 0 };
   if (!gramQuiz.items.length) {
-    if (gramState.sub === "today") markDaily("grammar_quiz", 0, 0);
-    $("#grammar-area").innerHTML = gramState.sub === "today"
-      ? `<div class="result-card"><img src="${MASCOT("cheerful")}" alt=""><h3>今日语法练习完成！</h3>
-         <p>今天的新语法和到期复习都清完了。可以切到「自由练习」巩固一下，或先去「语法卡」学几个新语法。</p></div>`
-      : `<div class="empty">题库暂时没有这个等级的语法题</div>`;
     gramQuiz.loading = false;
+    if (gramState.sub === "today") {
+      $("#grammar-area").innerHTML = `<div class="result-card">
+        <img src="${MASCOT("cheerful")}" alt="">
+        <h3>还没有学过的今日语法</h3>
+        <p>先去「语法卡」把今天的新语法学过一遍，再来做语法测验吧。</p>
+        <div class="result-actions"><button class="primary" id="gq-go-study">去语法卡</button></div>
+      </div>`;
+      $("#gq-go-study").onclick = () => gotoDailyTask("grammar_card", gramState.level);
+    } else {
+      $("#grammar-area").innerHTML = `<div class="empty">题库暂时没有这个等级的语法题</div>`;
+    }
     return;
   }
   gramQuiz.loading = false;
@@ -2148,6 +2168,7 @@ function renderGrammarQuiz() {
       if (ok) addXp(5);
       gramQuiz.cache[`${gramState.sub}|${gramState.level}`] = { items: gramQuiz.items, idx: gramQuiz.idx + 1, correct: gramQuiz.correct };
       sessSave(`gramquiz|${gramState.sub}|${gramState.level}`, gramQuiz.cache[`${gramState.sub}|${gramState.level}`]);
+      markDailyProgress("grammar_quiz", gramQuiz.idx + 1, gramQuiz.items.length);
     }
     $$("#grammar-area .choice").forEach((b, i) => {
       b.disabled = true;
@@ -2164,6 +2185,12 @@ function renderGrammarQuiz() {
     nextWrap.innerHTML = `<button class="primary">${gramQuiz.idx + 1 >= gramQuiz.items.length ? "查看结果" : "下一题 →"}</button>`;
     nextWrap.querySelector("button").addEventListener("click", () => { gramQuiz.idx++; renderGrammarQuiz(); });
     fb.parentElement.appendChild(nextWrap);
+  }));
+}
+function grammarQuizReviewItems(items) {
+  return (items || []).map(q => ({
+    pattern: q.pattern || q.q || "",
+    meaning_zh: q.meaning_zh || q.explanation || "",
   }));
 }
 function renderGrammarQuizResult() {
@@ -2195,7 +2222,7 @@ function renderGrammarQuizResult() {
     </div>
   </div>`;
   $("#gq-again").onclick = () => startGrammarQuiz(true);
-  $("#gq-review").onclick = () => openReview("grammar", gramState.level);
+  $("#gq-review").onclick = () => openReview("grammar", gramState.level, grammarQuizReviewItems(gramQuiz.items));
   $("#gq-cards").onclick = () => { gramState.tool = "card"; loadGrammarTab(); };
 }
 
@@ -2234,8 +2261,10 @@ async function loadSettings() {
       try {
         await api("/api/study/reset", { method: "POST" });
         localStorage.removeItem(PKEY);
+        Object.keys(localStorage).filter(k => k.startsWith("jp_sess_")).forEach(k => localStorage.removeItem(k));
         prog = loadProg();
         flash.cache = {}; quizState.cache = {}; dictState.cache = {}; gramCard.cache = {}; gramQuiz.cache = {};
+        flash.items = []; quizState.items = []; dictState.items = []; gramCard.items = []; gramQuiz.items = [];
         saveProg();
         renderMistakes();
         renderChips();
