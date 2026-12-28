@@ -330,17 +330,13 @@ function renderHomeDaily(tasks) {
     }).join("")}</div>`;
   $$("#home-daily .daily-item").forEach(b => b.addEventListener("click", () => gotoDailyTask(b.dataset.dailyTask)));
 }
-let flashPart = "all";  // 单词卡今日学习的分段：all(新词+复习) / new / review
-let gramPart = "all";   // 语法卡同理
 function gotoDailyTask(task) {
   const lv = state.defaultLevel;
   if (task === "vocab_card" || task === "vocab_review") {
-    flashPart = task === "vocab_card" ? "new" : "review";
     flash.level = lv; vocabSub = "today"; flash.mode = "study"; flash.items = []; vocabTool = "card"; switchTab("flashcard");
   } else if (task === "vocab_quiz") {
     quizState.level = lv; vocabSub = "today"; quizState.mode = "today"; quizState.daily = false; quizState.items = []; vocabTool = "quiz"; switchTab("flashcard");
   } else if (task === "grammar_card" || task === "grammar_review") {
-    gramPart = task === "grammar_card" ? "new" : "review";
     gramState.level = lv; gramState.tool = "card"; gramState.sub = "today"; switchTab("grammar");
   } else if (task === "grammar_quiz") {
     gramState.level = lv; gramState.tool = "quiz"; gramState.sub = "today"; switchTab("grammar");
@@ -671,7 +667,7 @@ $("#word-sub").addEventListener("click", (e) => {
   else loadFlash();
 });
 
-const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study", part: "all", cache: {}, loading: false };
+const flash = { items: [], idx: 0, know: 0, forgot: 0, flipped: false, level: state.defaultLevel, mode: "study", cache: {}, loading: false };
 
 async function postReview(cardId, rating) {
   await api("/api/study/review", {
@@ -681,7 +677,7 @@ async function postReview(cardId, rating) {
   });
 }
 
-function flashCacheKey() { return `${flash.mode}|${flash.part}|${flash.level}`; }
+function flashCacheKey() { return `${flash.mode}|${flash.level}`; }
 async function loadFlash(restart = false) {
   if (flash.loading) return;
   const key = flashCacheKey();
@@ -699,26 +695,14 @@ async function loadFlash(restart = false) {
     $("#flash-area").innerHTML = `<div class="empty">正在加载……</div>`;
     let items;
     if (flash.mode === "study") {
-      if (!restart) { flash.part = flashPart; }
-      flashPart = "all";
-      const part = flash.part;
       await ensureDailyStatus(flash.level);
-      const doneTask = part === "review" ? "vocab_review" : "vocab_card";
-      if (!restart && isDailyDone(doneTask)) {
+      if (!restart && isDailyDone("vocab_card")) {
         renderDoneResult("#flash-area", "#flash-progress-text", "vocab", flash.level, () => loadFlash(true));
         return;
       }
-      if (part === "new") {
-        const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
-        items = newc.items;
-      } else if (part === "review") {
-        const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
-        items = review.items;
-      } else {
-        const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
-        const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
-        items = [...review.items, ...newc.items];
-      }
+      const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
+      const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
+      items = [...review.items, ...newc.items];
     } else {
       const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
       items = data.items;
@@ -738,15 +722,16 @@ function renderFlash() {
   flash.cache[flashCacheKey()] = { items: flash.items, idx: flash.idx, know: flash.know, forgot: flash.forgot };
   const rvTotal = flash.items.filter(x => x.kind === "review").length;
   const rvDone = flash.items.slice(0, Math.min(flash.idx, flash.items.length)).filter(x => x.kind === "review").length;
-  if (flash.mode === "study" && flash.part !== "new") markDailyProgress("vocab_review", rvDone, rvTotal);
+  const newTotal = flash.items.length - rvTotal;
+  const newDone = flash.items.slice(0, Math.min(flash.idx, flash.items.length)).filter(x => x.kind === "new").length;
+  if (flash.mode === "study") {
+    markDailyProgress("vocab_review", rvDone, rvTotal);
+    markDailyProgress("vocab_card", newDone, newTotal);
+  }
   if (flash.idx >= flash.items.length) {
     if (flash.mode === "study") {
-      if (flash.part === "review") {
-        markDaily("vocab_review", flash.items.length, flash.items.length);
-      } else {
-        markDaily("vocab_card", flash.items.length, flash.items.length);
-        if (flash.part === "all") markDaily("vocab_review", rvTotal, rvTotal);
-      }
+      markDaily("vocab_card", newTotal, newTotal);
+      markDaily("vocab_review", rvTotal, rvTotal);
     }
     if (flash.mode === "free") {
       area.innerHTML = `<div class="result-card">
@@ -790,7 +775,6 @@ function renderFlash() {
   }
   const v = flash.items[flash.idx];
   const ex = (v.examples || [])[0];
-  if (flash.mode === "study" && flash.part !== "review") markDailyProgress("vocab_card", flash.idx, flash.items.length);
   $("#flash-progress-text").textContent = flash.mode === "study"
     ? `${flash.idx + 1} / ${flash.items.length} · 记住 ${flash.know}`
     : `第 ${flash.idx + 1} 个`;
@@ -1824,7 +1808,7 @@ $("#entry-test-start").addEventListener("click", () => startEntryTest());
 
 // ── 语法（语法卡 + 语法测验） ─────────────────────────────────────────────
 const gramState = { tool: "card", sub: "today", level: state.defaultLevel };
-const gramCard = { items: [], idx: 0, known: 0, forgot: 0, part: "all", cache: {}, loading: false };
+const gramCard = { items: [], idx: 0, known: 0, forgot: 0, cache: {}, loading: false };
 const gramQuiz = { items: [], idx: 0, correct: 0, answered: false, cache: {}, loading: false };
 
 function grammarSubLabels() {
@@ -1861,13 +1845,7 @@ $("#grammar-sub").addEventListener("click", (e) => {
 
 async function startGrammarCards(force = false) {
   if (gramCard.loading) return;
-  if (gramState.sub === "today") {
-    if (!force) { gramCard.part = gramPart; }
-    gramPart = "all";
-  } else {
-    gramCard.part = "all";
-  }
-  const key = `${gramState.sub}|${gramCard.part}|${gramState.level}`;
+  const key = `${gramState.sub}|${gramState.level}`;
   if (force || (gramState.sub === "free" && state.freeShuffle)) delete gramCard.cache[key];
   const cached = gramCard.cache[key];
   if (!force && cached) {
@@ -1877,8 +1855,7 @@ async function startGrammarCards(force = false) {
   }
   if (gramState.sub === "today" && !force) {
     await ensureDailyStatus(gramState.level);
-    const doneTask = gramCard.part === "review" ? "grammar_review" : "grammar_card";
-    if (isDailyDone(doneTask)) {
+    if (isDailyDone("grammar_card")) {
       renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarCards(true));
       return;
     }
@@ -1890,17 +1867,9 @@ async function startGrammarCards(force = false) {
   let items = [];
   try {
     if (gramState.sub === "today") {
-      if (gramCard.part === "new") {
-        const newc = await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=${dailyCounts.new_grammar}`);
-        items = newc.items;
-      } else if (gramCard.part === "review") {
-        const review = await api(`/api/study/cards?type=grammar&mode=review&level=${gramState.level}&limit=20`);
-        items = review.items;
-      } else {
-        const review = await api(`/api/study/cards?type=grammar&mode=review&level=${gramState.level}&limit=20`);
-        const newc = await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=${dailyCounts.new_grammar}`);
-        items = [...review.items, ...newc.items];
-      }
+      const review = await api(`/api/study/cards?type=grammar&mode=review&level=${gramState.level}&limit=20`);
+      const newc = await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=${dailyCounts.new_grammar}`);
+      items = [...review.items, ...newc.items];
     } else {
       const data = await api(`/api/grammar/practice?level=${gramState.level}&count=20`);
       items = data.items || [];
@@ -1917,18 +1886,19 @@ async function startGrammarCards(force = false) {
 }
 function renderGrammarCard() {
   const area = $("#grammar-area");
-  if (gramCard.items.length) gramCard.cache[`${gramState.sub}|${gramCard.part}|${gramState.level}`] = { items: gramCard.items, idx: gramCard.idx, known: gramCard.known, forgot: gramCard.forgot };
+  if (gramCard.items.length) gramCard.cache[`${gramState.sub}|${gramState.level}`] = { items: gramCard.items, idx: gramCard.idx, known: gramCard.known, forgot: gramCard.forgot };
   const rvTotal = gramCard.items.filter(x => x.kind === "review").length;
   const rvDone = gramCard.items.slice(0, Math.min(gramCard.idx, gramCard.items.length)).filter(x => x.kind === "review").length;
-  if (gramState.sub === "today" && gramCard.part !== "new") markDailyProgress("grammar_review", rvDone, rvTotal);
+  const newTotal = gramCard.items.length - rvTotal;
+  const newDone = gramCard.items.slice(0, Math.min(gramCard.idx, gramCard.items.length)).filter(x => x.kind === "new").length;
+  if (gramState.sub === "today") {
+    markDailyProgress("grammar_review", rvDone, rvTotal);
+    markDailyProgress("grammar_card", newDone, newTotal);
+  }
   if (gramCard.idx >= gramCard.items.length) {
     if (gramState.sub === "today") {
-      if (gramCard.part === "review") {
-        markDaily("grammar_review", gramCard.items.length, gramCard.items.length);
-      } else {
-        markDaily("grammar_card", gramCard.items.length, gramCard.items.length);
-        if (gramCard.part === "all") markDaily("grammar_review", rvTotal, rvTotal);
-      }
+      markDaily("grammar_card", newTotal, newTotal);
+      markDaily("grammar_review", rvTotal, rvTotal);
     }
     if (gramState.sub === "free") {
       $("#grammar-progress-text").textContent = "";
@@ -1971,7 +1941,6 @@ function renderGrammarCard() {
   const g = gramCard.items[gramCard.idx];
   const exs = g.examples || [];
   const ex = exs[0];
-  if (gramState.sub === "today" && gramCard.part !== "review") markDailyProgress("grammar_card", gramCard.idx, gramCard.items.length);
   $("#grammar-progress-text").textContent = gramState.sub === "today"
     ? `${gramCard.idx + 1} / ${gramCard.items.length} · 记住 ${gramCard.known}`
     : `第 ${gramCard.idx + 1} 个`;
