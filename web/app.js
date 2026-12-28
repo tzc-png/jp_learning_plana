@@ -301,6 +301,18 @@ async function ensureDailyStatus(level) {
   } catch {}
 }
 function isDailyDone(task) { return !!dailyDone[task]; }
+// 今日学习会话落盘：刷新/重进后接着上次的题号做（按天失效）
+function sessSave(name, data) {
+  try { localStorage.setItem(`jp_sess_${name}`, JSON.stringify({ d: todayStr(), v: data })); } catch {}
+}
+function sessLoad(name) {
+  try {
+    const o = JSON.parse(localStorage.getItem(`jp_sess_${name}`) || "null");
+    if (o && o.d === todayStr()) return o.v;
+  } catch {}
+  return null;
+}
+function sessClear(name) { try { localStorage.removeItem(`jp_sess_${name}`); } catch {} }
 function renderDoneResult(areaSel, progressSel, type, level, again) {
   $(progressSel).textContent = "";
   const area = $(areaSel);
@@ -682,6 +694,7 @@ async function loadFlash(restart = false) {
   if (flash.loading) return;
   const key = flashCacheKey();
   if (restart || (flash.mode === "free" && state.freeShuffle)) delete flash.cache[key];
+  if (restart) sessClear(`flash|${key}`);
   const cached = flash.cache[key];
   if (!restart && cached) {
     flash.items = cached.items; flash.idx = cached.idx; flash.know = cached.know; flash.forgot = cached.forgot; flash.flipped = false;
@@ -701,6 +714,15 @@ async function loadFlash(restart = false) {
       if (skipReview && skipNew) {
         renderDoneResult("#flash-area", "#flash-progress-text", "vocab", flash.level, () => loadFlash(true));
         return;
+      }
+      if (!restart) {
+        const saved = sessLoad(`flash|${key}`);
+        if (saved && saved.items && saved.items.length) {
+          flash.items = saved.items; flash.idx = saved.idx || 0; flash.know = saved.know || 0; flash.forgot = saved.forgot || 0; flash.flipped = false;
+          flash.cache[key] = { items: flash.items, idx: flash.idx, know: flash.know, forgot: flash.forgot };
+          renderFlash();
+          return;
+        }
       }
       const review = skipReview ? { items: [] } : await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
       const newc = skipNew ? { items: [] } : await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
@@ -722,6 +744,7 @@ async function loadFlash(restart = false) {
 function renderFlash() {
   const area = $("#flash-area");
   flash.cache[flashCacheKey()] = { items: flash.items, idx: flash.idx, know: flash.know, forgot: flash.forgot };
+  if (flash.mode === "study") sessSave(`flash|${flashCacheKey()}`, flash.cache[flashCacheKey()]);
   const rvTotal = flash.items.filter(x => x.kind === "review").length;
   const rvDone = flash.items.slice(0, Math.min(flash.idx, flash.items.length)).filter(x => x.kind === "review").length;
   const newTotal = flash.items.length - rvTotal;
@@ -856,13 +879,23 @@ async function startQuiz({ level, count, daily, mode = "today", fresh = false })
   vocabSub = mode === "today" ? "today" : "free";
   applyVocabToolUI();
   const key = quizCacheKey();
-  if (fresh) delete quizState.cache[key];
+  if (fresh) { delete quizState.cache[key]; sessClear(`quiz|${key}`); }
   if (!fresh && quizState.cache[key]) {
     const c = quizState.cache[key];
     quizState.items = c.items; quizState.idx = c.idx; quizState.correct = c.correct; quizState.answered = false;
     quizState.starting = false;
     if (quizState.idx >= quizState.items.length) renderQuizResult(); else renderQuizQuestion();
     return;
+  }
+  if (!fresh && mode === "today") {
+    const saved = sessLoad(`quiz|${key}`);
+    if (saved && saved.items && saved.items.length) {
+      quizState.items = saved.items; quizState.idx = saved.idx || 0; quizState.correct = saved.correct || 0; quizState.answered = false;
+      quizState.cache[key] = { items: quizState.items, idx: quizState.idx, correct: quizState.correct };
+      quizState.starting = false;
+      if (quizState.idx >= quizState.items.length) renderQuizResult(); else renderQuizQuestion();
+      return;
+    }
   }
   quizState.items = []; quizState.idx = 0; quizState.correct = 0; quizState.answered = false;
   $("#quiz-area").innerHTML = `<div class="empty">正在出题……</div>`;
@@ -894,6 +927,7 @@ async function startQuiz({ level, count, daily, mode = "today", fresh = false })
 function renderQuizQuestion() {
   const area = $("#quiz-area");
   quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.idx, correct: quizState.correct };
+  if (quizState.mode === "today") sessSave(`quiz|${quizCacheKey()}`, quizState.cache[quizCacheKey()]);
   if (quizState.idx >= quizState.items.length) { renderQuizResult(); return; }
   const q = quizState.items[quizState.idx];
   quizState.answered = false;
@@ -920,6 +954,8 @@ function renderQuizQuestion() {
       if (q.card_id) { try { await postReview(q.card_id, ok ? 3 : 1); } catch {} }
       recordAnswer(ok, ok ? null : { key: "quiz:" + q.word, title: q.word, detail: q.meaning_zh || "" });
       if (ok) addXp(5);
+      quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.idx + 1, correct: quizState.correct };
+      sessSave(`quiz|${quizCacheKey()}`, quizState.cache[quizCacheKey()]);
     }
     $$("#quiz-area .choice").forEach((b, i) => {
       b.disabled = true;
@@ -944,6 +980,7 @@ function renderQuizQuestion() {
 
 function renderQuizResult() {
   quizState.cache[quizCacheKey()] = { items: quizState.items, idx: quizState.items.length, correct: quizState.correct };
+  if (quizState.mode === "today") sessSave(`quiz|${quizCacheKey()}`, quizState.cache[quizCacheKey()]);
   const total = quizState.items.length;
   if (quizState.mode === "today" && !quizState.daily) markDaily("vocab_quiz", total, total);
   if (quizState.mode === "random") {
@@ -998,6 +1035,7 @@ async function loadDictation(restart = false) {
   $$("#dict-mode button").forEach(x => x.classList.toggle("active", x.dataset.mode === dictState.mode));
   const key = dictCacheKey();
   if (restart || (dictState.mode === "random" && state.freeShuffle)) delete dictState.cache[key];
+  if (restart) sessClear(`dict|${key}`);
   const cached = dictState.cache[key];
   if (!restart && cached) {
     dictState.items = cached.items; dictState.idx = cached.idx; dictState.correct = cached.correct; dictState.answered = false;
@@ -1008,6 +1046,13 @@ async function loadDictation(restart = false) {
     await ensureDailyStatus(dictState.level);
     if (isDailyDone("dictation")) {
       renderDoneResult("#dict-area", "#dict-progress-text", "vocab", dictState.level, () => loadDictation(true));
+      return;
+    }
+    const saved = sessLoad(`dict|${key}`);
+    if (saved && saved.items && saved.items.length) {
+      dictState.items = saved.items; dictState.idx = saved.idx || 0; dictState.correct = saved.correct || 0; dictState.answered = false;
+      dictState.cache[key] = { items: dictState.items, idx: dictState.idx, correct: dictState.correct };
+      renderDictation();
       return;
     }
   }
@@ -1043,6 +1088,7 @@ $("#dict-level").addEventListener("click", (e) => {
 function renderDictation() {
   const area = $("#dict-area");
   if (dictState.items.length) dictState.cache[dictCacheKey()] = { items: dictState.items, idx: dictState.idx, correct: dictState.correct };
+  if (dictState.mode === "today" && dictState.items.length) sessSave(`dict|${dictCacheKey()}`, dictState.cache[dictCacheKey()]);
   if (!dictState.items.length) {
     if (dictState.mode === "today") markDaily("dictation");
     $("#dict-progress-text").textContent = "";
@@ -1120,6 +1166,8 @@ function renderDictation() {
       if (it.card_id) { try { await postReview(it.card_id, ok ? 3 : 1); } catch {} }
       recordAnswer(ok, ok ? null : { key: "dict:" + it.word, title: it.word, detail: `${it.reading} · ${it.meanings_zh || ""}` });
       if (ok) addXp(6);
+      dictState.cache[dictCacheKey()] = { items: dictState.items, idx: dictState.idx + 1, correct: dictState.correct };
+      sessSave(`dict|${dictCacheKey()}`, dictState.cache[dictCacheKey()]);
     }
     input.disabled = true;
     $("#dict-submit").disabled = true; $("#dict-skip").disabled = true;
@@ -1850,6 +1898,7 @@ async function startGrammarCards(force = false) {
   if (gramCard.loading) return;
   const key = `${gramState.sub}|${gramState.level}`;
   if (force || (gramState.sub === "free" && state.freeShuffle)) delete gramCard.cache[key];
+  if (force) sessClear(`gramcard|${key}`);
   const cached = gramCard.cache[key];
   if (!force && cached) {
     gramCard.items = cached.items; gramCard.idx = cached.idx; gramCard.known = cached.known; gramCard.forgot = cached.forgot;
@@ -1863,6 +1912,13 @@ async function startGrammarCards(force = false) {
     skipNew = isDailyDone("grammar_card");
     if (skipReview && skipNew) {
       renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarCards(true));
+      return;
+    }
+    const saved = sessLoad(`gramcard|${key}`);
+    if (saved && saved.items && saved.items.length) {
+      gramCard.items = saved.items; gramCard.idx = saved.idx || 0; gramCard.known = saved.known || 0; gramCard.forgot = saved.forgot || 0;
+      gramCard.cache[key] = { items: gramCard.items, idx: gramCard.idx, known: gramCard.known, forgot: gramCard.forgot };
+      renderGrammarCard();
       return;
     }
   }
@@ -1893,6 +1949,7 @@ async function startGrammarCards(force = false) {
 function renderGrammarCard() {
   const area = $("#grammar-area");
   if (gramCard.items.length) gramCard.cache[`${gramState.sub}|${gramState.level}`] = { items: gramCard.items, idx: gramCard.idx, known: gramCard.known, forgot: gramCard.forgot };
+  if (gramState.sub === "today" && gramCard.items.length) sessSave(`gramcard|${gramState.sub}|${gramState.level}`, gramCard.cache[`${gramState.sub}|${gramState.level}`]);
   const rvTotal = gramCard.items.filter(x => x.kind === "review").length;
   const rvDone = gramCard.items.slice(0, Math.min(gramCard.idx, gramCard.items.length)).filter(x => x.kind === "review").length;
   const newTotal = gramCard.items.length - rvTotal;
@@ -2005,6 +2062,7 @@ async function startGrammarQuiz(force = false) {
   if (gramQuiz.loading) return;
   const key = `${gramState.sub}|${gramState.level}`;
   if (force || (gramState.sub === "free" && state.freeShuffle)) delete gramQuiz.cache[key];
+  if (force) sessClear(`gramquiz|${key}`);
   if (!force && gramQuiz.cache[key]) {
     const c = gramQuiz.cache[key];
     gramQuiz.items = c.items; gramQuiz.idx = c.idx; gramQuiz.correct = c.correct; gramQuiz.answered = false;
@@ -2015,6 +2073,13 @@ async function startGrammarQuiz(force = false) {
     await ensureDailyStatus(gramState.level);
     if (isDailyDone("grammar_quiz")) {
       renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarQuiz(true));
+      return;
+    }
+    const saved = sessLoad(`gramquiz|${key}`);
+    if (saved && saved.items && saved.items.length) {
+      gramQuiz.items = saved.items; gramQuiz.idx = saved.idx || 0; gramQuiz.correct = saved.correct || 0; gramQuiz.answered = false;
+      gramQuiz.cache[key] = { items: gramQuiz.items, idx: gramQuiz.idx, correct: gramQuiz.correct };
+      if (gramQuiz.idx >= gramQuiz.items.length) renderGrammarQuizResult(); else renderGrammarQuiz();
       return;
     }
   }
@@ -2049,6 +2114,7 @@ async function startGrammarQuiz(force = false) {
 function renderGrammarQuiz() {
   const area = $("#grammar-area");
   if (gramQuiz.items.length) gramQuiz.cache[`${gramState.sub}|${gramState.level}`] = { items: gramQuiz.items, idx: gramQuiz.idx, correct: gramQuiz.correct };
+  if (gramState.sub === "today" && gramQuiz.items.length) sessSave(`gramquiz|${gramState.sub}|${gramState.level}`, gramQuiz.cache[`${gramState.sub}|${gramState.level}`]);
   if (gramQuiz.idx >= gramQuiz.items.length) { renderGrammarQuizResult(); return; }
   const q = gramQuiz.items[gramQuiz.idx];
   gramQuiz.answered = false;
@@ -2076,6 +2142,8 @@ function renderGrammarQuiz() {
       if (q.card_id) { try { await postReview(q.card_id, ok ? 3 : 1); } catch {} }
       recordAnswer(ok, ok ? null : { key: "grammar:" + (q.q || "").slice(0, 40), title: q.choices[q.answer], detail: q.explanation || q.q || "" });
       if (ok) addXp(5);
+      gramQuiz.cache[`${gramState.sub}|${gramState.level}`] = { items: gramQuiz.items, idx: gramQuiz.idx + 1, correct: gramQuiz.correct };
+      sessSave(`gramquiz|${gramState.sub}|${gramState.level}`, gramQuiz.cache[`${gramState.sub}|${gramState.level}`]);
     }
     $$("#grammar-area .choice").forEach((b, i) => {
       b.disabled = true;
@@ -2096,6 +2164,7 @@ function renderGrammarQuiz() {
 }
 function renderGrammarQuizResult() {
   if (gramQuiz.items.length) gramQuiz.cache[`${gramState.sub}|${gramState.level}`] = { items: gramQuiz.items, idx: gramQuiz.items.length, correct: gramQuiz.correct };
+  if (gramState.sub === "today" && gramQuiz.items.length) sessSave(`gramquiz|${gramState.sub}|${gramState.level}`, gramQuiz.cache[`${gramState.sub}|${gramState.level}`]);
   const total = gramQuiz.items.length;
   if (gramState.sub === "today") markDaily("grammar_quiz", total, total);
   if (gramState.sub === "free") {
