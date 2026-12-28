@@ -146,15 +146,18 @@ TASK_LABELS = dict(TASKS)
 
 
 def mark_task_progress(con, task: str, cur: int, total: int) -> dict:
-    """记录今日日常的进行中进度（已完成的任务不覆盖；进度只增不减）。"""
+    """记录今日日常的进行中进度（已完成的任务不覆盖）。
+
+    会话进度存在浏览器里（刷新后接着同一个会话），所以这里按前端上报的当前题号更新；
+    重新开始一轮就是从 0 开始。
+    """
     today = date.today().isoformat()
     cur = max(0, int(cur))
     total = max(0, int(total))
     con.execute(
         "INSERT INTO daily_task(date, task, done_at, progress_cur, progress_total) VALUES(?,?, '', ?, ?) "
         "ON CONFLICT(date, task) DO UPDATE SET "
-        "progress_cur=MAX(COALESCE(daily_task.progress_cur, 0), excluded.progress_cur), "
-        "progress_total=excluded.progress_total "
+        "progress_cur=excluded.progress_cur, progress_total=excluded.progress_total "
         "WHERE daily_task.done_at = ''",
         (today, task, cur, total),
     )
