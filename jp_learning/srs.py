@@ -114,7 +114,9 @@ def _row_to_card(row: dict) -> Card:
 def _card_to_fields(card: Card) -> dict[str, Any]:
     d = card.to_dict()
     return {
-        "state": d["state"], "step": d["step"], "stability": d["stability"],
+        # 毕业成 Review 状态时 fsrs 会把 step 置为 None，而 card.step 列是 NOT NULL
+        "state": d["state"], "step": d["step"] if d["step"] is not None else 0,
+        "stability": d["stability"],
         "difficulty": d["difficulty"], "due": d["due"], "last_review": d["last_review"],
     }
 

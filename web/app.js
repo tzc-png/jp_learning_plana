@@ -696,12 +696,14 @@ async function loadFlash(restart = false) {
     let items;
     if (flash.mode === "study") {
       await ensureDailyStatus(flash.level);
-      if (!restart && isDailyDone("vocab_card")) {
+      const skipReview = !restart && isDailyDone("vocab_review");
+      const skipNew = !restart && isDailyDone("vocab_card");
+      if (skipReview && skipNew) {
         renderDoneResult("#flash-area", "#flash-progress-text", "vocab", flash.level, () => loadFlash(true));
         return;
       }
-      const review = await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
-      const newc = await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
+      const review = skipReview ? { items: [] } : await api(`/api/study/cards?mode=review&level=${flash.level}&limit=20`);
+      const newc = skipNew ? { items: [] } : await api(`/api/study/cards?mode=new&level=${flash.level}&limit=${dailyCounts.new_vocab}`);
       items = [...review.items, ...newc.items];
     } else {
       const data = await api(`/api/flashcards?level=${flash.level}&count=20`);
@@ -731,8 +733,8 @@ function renderFlash() {
   }
   if (flash.idx >= flash.items.length) {
     if (flash.mode === "study") {
-      markDaily("vocab_card", newTotal, newTotal);
-      markDaily("vocab_review", rvTotal, rvTotal);
+      if (newTotal > 0 || newDone > 0) markDaily("vocab_card", newTotal, newTotal);
+      if (rvTotal > 0) markDaily("vocab_review", rvTotal, rvTotal);
     }
     if (flash.mode === "free") {
       area.innerHTML = `<div class="result-card">
@@ -1854,9 +1856,12 @@ async function startGrammarCards(force = false) {
     renderGrammarCard();
     return;
   }
+  let skipReview = false, skipNew = false;
   if (gramState.sub === "today" && !force) {
     await ensureDailyStatus(gramState.level);
-    if (isDailyDone("grammar_card")) {
+    skipReview = isDailyDone("grammar_review");
+    skipNew = isDailyDone("grammar_card");
+    if (skipReview && skipNew) {
       renderDoneResult("#grammar-area", "#grammar-progress-text", "grammar", gramState.level, () => startGrammarCards(true));
       return;
     }
@@ -1868,8 +1873,8 @@ async function startGrammarCards(force = false) {
   let items = [];
   try {
     if (gramState.sub === "today") {
-      const review = await api(`/api/study/cards?type=grammar&mode=review&level=${gramState.level}&limit=20`);
-      const newc = await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=${dailyCounts.new_grammar}`);
+      const review = skipReview ? { items: [] } : await api(`/api/study/cards?type=grammar&mode=review&level=${gramState.level}&limit=20`);
+      const newc = skipNew ? { items: [] } : await api(`/api/study/cards?type=grammar&mode=new&level=${gramState.level}&limit=${dailyCounts.new_grammar}`);
       items = [...review.items, ...newc.items];
     } else {
       const data = await api(`/api/grammar/practice?level=${gramState.level}&count=20`);
@@ -1899,8 +1904,8 @@ function renderGrammarCard() {
   }
   if (gramCard.idx >= gramCard.items.length) {
     if (gramState.sub === "today") {
-      markDaily("grammar_card", newTotal, newTotal);
-      markDaily("grammar_review", rvTotal, rvTotal);
+      if (newTotal > 0 || newDone > 0) markDaily("grammar_card", newTotal, newTotal);
+      if (rvTotal > 0) markDaily("grammar_review", rvTotal, rvTotal);
     }
     if (gramState.sub === "free") {
       $("#grammar-progress-text").textContent = "";
