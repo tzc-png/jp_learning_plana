@@ -1130,10 +1130,10 @@ def _daily_defaults(con, level: str) -> dict[str, dict]:
     dict_total = min(dd, len(readings))
 
     return {
-        "vocab_card": {"total": min(v_due, 20) + v_newq, "done_if_zero": True},
+        "vocab_card": {"total": v_newq, "done_if_zero": True},
         "vocab_review": {"total": min(v_due, 20), "done_if_zero": True},
         "vocab_quiz": {"total": min(dq, v_targets), "done_if_zero": True},
-        "grammar_card": {"total": min(g_due, 20) + g_newq, "done_if_zero": True},
+        "grammar_card": {"total": g_newq, "done_if_zero": True},
         "grammar_review": {"total": min(g_due, 20), "done_if_zero": True},
         "grammar_quiz": {"total": min(dgq, g_targets), "done_if_zero": True},
         "dictation": {"total": dict_total, "done_if_zero": True},
