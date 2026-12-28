@@ -366,6 +366,14 @@ async function sessLoadServer() {
     const sv = (r && r.sessions) || {};
     Object.keys(sv).forEach(name => {
       const w = sv[name];
+      if (w === null) {
+        // 服务端已清除（再来一轮 / 重置 / 取消）：同步清掉本地缓存
+        delete sessMem[name];
+        delete sessPutPending[name];
+        clearTimeout(sessPutTimers[name]);
+        try { localStorage.removeItem(`jp_sess_${name}`); } catch {}
+        return;
+      }
       if (!sessValid(w)) return;
       const local = sessLocalGet(name);
       const best = local ? sessPick(local, w) : w;
@@ -1157,9 +1165,12 @@ function renderQuizQuestion() {
 function quizFeedback(q, ans) {
   const legacy = ans.legacy === true || ans.chosen == null;
   const ok = !legacy && ans.chosen === q.answer;
-  const explain = ok
-    ? `答对啦！<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}`
-    : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}`;
+  const wordLine = `<b>${esc(q.word)}</b>（${esc(q.reading || "")}）＝ ${esc(q.meaning_zh || "")}`;
+  const explain = legacy
+    ? `正确答案是 <b>${esc(q.choices[q.answer])}</b>。${wordLine}`
+    : ok
+      ? `答对啦！${wordLine}`
+      : `你选了 <b>${esc(q.choices[ans.chosen])}</b>，正确答案是 <b>${esc(q.choices[q.answer])}</b>。${wordLine}`;
   return `<div class="feedback ${legacy || ok ? "right" : "wrong"}">
     <img src="${MASCOT(legacy || ok ? "delighted" : "puzzled")}" alt="">
     <div class="fb-text">${legacy ? "" : (ok ? "正确！" : "就差一点……")} ${explain}</div>
@@ -2561,9 +2572,12 @@ function renderGrammarQuiz() {
 function gramQuizFeedback(q, ans) {
   const legacy = ans.legacy === true || ans.chosen == null;
   const ok = !legacy && ans.chosen === q.answer;
+  const head = ok ? "正确！"
+    : legacy ? `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`
+      : `你选了 <b>${esc(q.choices[ans.chosen])}</b>，正确答案是 <b>${esc(q.choices[q.answer])}</b>。`;
   return `<div class="feedback ${legacy || ok ? "right" : "wrong"}">
     <img src="${MASCOT(legacy || ok ? "delighted" : "puzzled")}" alt="">
-    <div class="fb-text">${ok ? "正确！" : `正确答案是 <b>${esc(q.choices[q.answer])}</b>。`} ${q.explanation ? esc(q.explanation) : ""}</div>
+    <div class="fb-text">${head} ${q.explanation ? esc(q.explanation) : ""}</div>
   </div>`;
 }
 function grammarQuizReviewItems(items) {

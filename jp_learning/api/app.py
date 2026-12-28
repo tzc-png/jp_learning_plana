@@ -1249,9 +1249,15 @@ def session_put(req: SessionPutReq):
 
 @app.delete("/api/session")
 def session_delete(name: str):
+    # 不直接删行，而是留下“已清除”标记（payload=null）：其它浏览器刷新时会同步清掉本地缓存
     con = _db()
     try:
-        con.execute("DELETE FROM study_session WHERE name=?", (name,))
+        today = date.today().isoformat()
+        con.execute(
+            "INSERT INTO study_session(name, day, payload, updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(name) DO UPDATE SET day=excluded.day, payload=excluded.payload, updated_at=excluded.updated_at",
+            (name[:120], today, "null", datetime.now(timezone.utc).isoformat()),
+        )
         con.commit()
         return {"ok": True}
     finally:
